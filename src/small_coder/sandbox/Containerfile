@@ -1,0 +1,21 @@
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    pkg-config \
+    ripgrep \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root user matching SandboxSettings.container_user ("1001")
+RUN groupadd -g 1001 coder \
+    && useradd -m -u 1001 -g 1001 -s /bin/bash coder \
+    && mkdir -p /workspace \
+    && chown 1001:1001 /workspace
+
+WORKDIR /workspace

@@ -37,6 +37,7 @@ from small_coder.agent import (
 from small_coder.display import format_usage_summary, make_event_stream_handler
 from small_coder.permissions import Approver, make_terminal_approver
 from small_coder.plugins import PluginError, needs_project_sync
+from small_coder.sandbox import build_sandbox_image
 from small_coder.settings import AppSettings, load_settings
 from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
 
@@ -80,6 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--print-config",
         action="store_true",
         help="Print resolved settings as JSON and exit.",
+    )
+    parser.add_argument(
+        "--build-sandbox",
+        action="store_true",
+        help="Build the dedicated polyglot (Python/Rust/Go) sandbox image and exit.",
     )
     parser.add_argument("--model", help="Override model (e.g. ollama:qwen4, openrouter:...).")
     parser.add_argument("--base-url", help="Override OpenAI-compatible/Ollama base URL.")
@@ -418,6 +424,14 @@ async def _run_cli(args: argparse.Namespace, console: Console) -> int:
     if args.print_config:
         console.file.write(settings.model_dump_json(indent=2) + "\n")
         console.file.flush()
+        return 0
+    if args.build_sandbox:
+        console.print(
+            f"[dim]Building sandbox image {escape(settings.sandbox.image)} "
+            f"(backend={escape(settings.sandbox.backend)})...[/dim]"
+        )
+        build_sandbox_image(settings.sandbox.backend, image=settings.sandbox.image)
+        console.print(f"[green]Sandbox image ready:[/green] {escape(settings.sandbox.image)}")
         return 0
 
     if args.prompt:

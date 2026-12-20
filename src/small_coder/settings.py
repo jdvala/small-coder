@@ -95,13 +95,16 @@ def permission_mode_label(settings: PermissionsSettings) -> str:
     return settings.mode
 
 
+DEFAULT_SANDBOX_IMAGE = "small-coder-sandbox:latest"
+
+
 class SandboxSettings(BaseModel):
     """Workspace and sandbox isolation configuration."""
 
     backend: str = "local"
     working_dir: Path = Field(default_factory=Path.cwd)
     container_working_dir: str = "/workspace"
-    image: str = "python:3.12-slim"
+    image: str = DEFAULT_SANDBOX_IMAGE
     allow_internet_access: bool = False
     allowed_hosts: list[str] = Field(default_factory=list)
     mount_project: bool = True
