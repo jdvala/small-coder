@@ -40,6 +40,8 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "": f"{palette.text}",
         "header": f"bg:default {palette.bright} bold",
         "header.accent": f"bg:default {palette.accent} bold",
+        "header.banner": f"bg:default {palette.bright} bold",
+        "header.banner.accent": f"bg:default {palette.accent} bold",
         "header.dim": f"bg:default {palette.dim}",
         "header.muted": f"bg:default {palette.muted}",
         "header.model": f"bg:default {palette.info}",

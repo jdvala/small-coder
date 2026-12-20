@@ -96,6 +96,11 @@ TUI_STYLE = build_tui_style()
 _ESCAPE_FLUSH_SECONDS = 0.05
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+_HEADER_BANNER: tuple[tuple[str, str, str], ...] = (
+    (" ╭─╮┌┬┐┌─┐┬  ┬   ", "  ", "┌─┐┌─┐┌┬┐┌─┐┬─┐"),
+    (" ╰─╮│││├─┤│  │   ", "──", "│  │ │ ││├┤ ├┬┘"),
+    (" ╰─╯┴ ┴┴ ┴┴─┘┴─┘ ", "  ", "└─┘└─┘─┴┘└─┘┴└─"),
+)
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
     "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
@@ -842,11 +847,7 @@ class FullScreenTUI:
         return FileHistory(str(resolved))
 
     def _add_welcome(self) -> None:
-        self.transcript.add_notice(
-            f"small-coder v{__version__} · {_HELP_TEXT}",
-            tone="dim",
-        )
-        self.transcript.add_notice(_SHORTCUTS_TEXT, tone="dim")
+        return None
 
     def _build_widgets(self) -> None:
         self.editor = TextArea(
@@ -882,7 +883,9 @@ class FullScreenTUI:
         self.approval_panel = HSplit([self.approval_content_window, self.approval_hint_window])
         self.header_window = Window(
             FormattedTextControl(self._header_fragments),
-            height=1,
+            height=Dimension(min=1, max=4),
+            dont_extend_height=True,
+            wrap_lines=False,
             style="class:header",
         )
         self.header_rule_window = Window(
@@ -954,12 +957,16 @@ class FullScreenTUI:
         except Exception:
             return shutil.get_terminal_size((100, 24)).columns
 
-    def _header_fragments(self) -> StyleAndTextTuples:
-        left: StyleAndTextTuples = [
-            _text_fragment("header.accent", " ✦ "),
-            _text_fragment("header", "small-coder"),
-            _text_fragment("header.dim", f"  v{__version__}"),
-        ]
+    def _header_meta_fragments(self, *, include_title: bool) -> StyleAndTextTuples:
+        left: StyleAndTextTuples = (
+            [
+                _text_fragment("header.accent", " ✦ "),
+                _text_fragment("header", "small-coder"),
+                _text_fragment("header.dim", f"  v{__version__}"),
+            ]
+            if include_title
+            else [_text_fragment("header.dim", f" v{__version__}")]
+        )
         cwd = self.settings.sandbox.working_dir.name or str(self.settings.sandbox.working_dir)
         if len(cwd) > 20:
             cwd = f"{cwd[:17]}..."
@@ -989,6 +996,56 @@ class FullScreenTUI:
                 return left
             return [*left, _text_fragment("header.dim", " " * compact_gap), *compact_right]
         return [*left, _text_fragment("header.dim", " " * gap), *right]
+
+    def _banner_right_lines(self, available: int) -> tuple[str, str, str]:
+        if available < 24:
+            return ("", "", "")
+        line0_options = (
+            "/help · /tools · /settings · /usage · /diffs · /expand · /clear · /exit",
+            "/help · /tools · /settings · /usage · /clear · /exit",
+            "/help · /tools · /usage · /clear · /exit",
+            "/help · /tools · /exit",
+        )
+        line1_options = (
+            "/permissions <strict|read-only|auto|full>",
+            "/permissions <strict|auto|full>",
+            "/permissions",
+        )
+        line2_options = (
+            "Enter send · ^J newline · Esc stop · ^O output · ^T thinking",
+            "Enter send · ^J nl · Esc stop · ^O out · ^T think",
+            "Enter send · Esc stop · ^O/^T toggle",
+            "Enter send · Esc stop",
+        )
+        return (
+            next((opt for opt in line0_options if len(opt) <= available), ""),
+            next((opt for opt in line1_options if len(opt) <= available), ""),
+            next((opt for opt in line2_options if len(opt) <= available), ""),
+        )
+
+    def _header_fragments(self) -> StyleAndTextTuples:
+        width = self._term_width()
+        if width < 48:
+            return self._header_meta_fragments(include_title=True)
+        banner_width = sum(len(part) for part in _HEADER_BANNER[0])
+        right_lines = self._banner_right_lines(width - banner_width - 4)
+        fragments: StyleAndTextTuples = []
+        for (small_part, dash_part, coder_part), right in zip(
+            _HEADER_BANNER, right_lines, strict=True
+        ):
+            fragments.extend(
+                [
+                    _text_fragment("header.banner", small_part),
+                    _text_fragment("header.dim", dash_part),
+                    _text_fragment("header.banner.accent", coder_part),
+                ]
+            )
+            if right:
+                fragments.append(_text_fragment("header.dim", "  │ "))
+                fragments.append(_text_fragment("header.muted", right))
+            fragments.append(_text_fragment("header.dim", "\n"))
+        fragments.extend(self._header_meta_fragments(include_title=False))
+        return fragments
 
     def _editor_top_rule_fragments(self) -> StyleAndTextTuples:
         width = max(10, self._term_width())
