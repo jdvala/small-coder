@@ -181,7 +181,10 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     tui._busy = True
     header_text = "".join(part[1] for part in tui._header_fragments())
     assert "working" not in header_text
-    assert "✦ small-coder" in header_text
+    assert "╭─╮┌┬┐┌─┐" in header_text and "┌─┐┌─┐┌┬┐┌─┐┬─┐" in header_text
+    assert "/help" in header_text
+    assert "/permissions" in header_text
+    assert "Enter send" in header_text
     assert tui.settings.agent.model in header_text
     assert "strict" in header_text
     top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
@@ -222,7 +225,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert any("No file diffs" in entry.text for entry in tui.transcript.entries)
 
     tui._handle_slash("/clear")
-    assert len(tui.transcript.entries) == 2  # welcome notices
+    assert tui.transcript.entries == []
 
     tui._handle_slash("/usage")
     assert any("Session usage:" in entry.text for entry in tui.transcript.entries)
