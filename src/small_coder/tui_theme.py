@@ -16,11 +16,17 @@ class TuiPalette:
     muted: str = "#9a958c"
     dim: str = "#625f59"
     accent: str = "#d9a566"
-    tool: str = "#cbb994"
-    ok: str = "#a7c080"
+    tool: str = "#4f8c5c"
+    tool_body: str = "#a6a197"
+    thinking: str = "#8f8a9c"
+    ok: str = "#7ee787"
     error: str = "#d87c7c"
     info: str = "#89b0c4"
+    pink: str = "#b88493"
+    approval_bg: str = "#261f22"
+    approval_pill_bg: str = "#362b30"
     bar_bg: str = "#1b1b19"
+    user_bg: str = "#24221f"
     bar_fg: str = "#d6d2c9"
     selection_bg: str = "#33312d"
 
@@ -33,7 +39,12 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
     rules = {
         "": f"{palette.text}",
         "header": f"bg:default {palette.bright} bold",
+        "header.accent": f"bg:default {palette.accent} bold",
         "header.dim": f"bg:default {palette.dim}",
+        "header.muted": f"bg:default {palette.muted}",
+        "header.model": f"bg:default {palette.info}",
+        "header.badge": f"bg:{palette.selection_bg} {palette.muted} bold",
+        "header.badge.warn": f"bg:{palette.selection_bg} {palette.accent} bold",
         "header.rule": f"bg:default {palette.dim}",
         "footer": f"bg:default {palette.muted}",
         "footer.dim": f"bg:default {palette.dim}",
@@ -50,8 +61,9 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "text-area.prompt": f"bg:default {palette.accent} bold",
         "prompt": f"bg:default {palette.accent} bold",
         "transcript": f"bg:default {palette.text}",
-        "transcript.user": f"bg:default {palette.accent} bold",
-        "transcript.assistant": f"bg:default {palette.text}",
+        "transcript.user": f"bg:{palette.user_bg} {palette.accent} bold",
+        "transcript.user.text": f"bg:{palette.user_bg} {palette.bright}",
+        "transcript.assistant": f"bg:default {palette.bright}",
         "transcript.heading": f"bg:default {palette.accent} bold",
         "transcript.strong": f"bg:default {palette.bright} bold",
         "transcript.emphasis": f"bg:default {palette.text} italic",
@@ -62,19 +74,28 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "transcript.dim": f"bg:default {palette.muted}",
         "transcript.faint": f"bg:default {palette.dim} italic",
         "transcript.rule": f"bg:default {palette.dim}",
+        "transcript.selected": f"bg:{palette.selection_bg} {palette.bright}",
         "transcript.tool": f"bg:default {palette.tool} bold",
-        "transcript.ok": f"bg:default {palette.ok}",
+        "transcript.tool.rail": f"bg:default {palette.dim}",
+        "transcript.tool.body": f"bg:default {palette.tool_body}",
+        "transcript.ok": f"bg:default {palette.ok} bold",
         "transcript.error": f"bg:default {palette.error}",
         "transcript.info": f"bg:default {palette.info}",
-        "transcript.thinking": f"bg:default {palette.muted} italic",
+        "transcript.thinking": f"bg:default {palette.thinking} italic",
+        "transcript.thinking.header": f"bg:default {palette.thinking} italic",
         "transcript.diff.add": f"bg:default {palette.ok}",
         "transcript.diff.del": f"bg:default {palette.error}",
         "transcript.diff.hunk": f"bg:default {palette.info}",
         "transcript.diff.meta": f"bg:default {palette.text} bold",
-        "approval.border": f"bg:default {palette.tool}",
-        "approval.label": f"bg:default {palette.tool} bold",
-        "approval.title": f"bg:default {palette.tool} bold",
-        "approval.hint": f"bg:default {palette.muted}",
+        "approval": f"bg:{palette.approval_bg} {palette.pink}",
+        "approval.border": f"bg:{palette.approval_bg} {palette.pink} bold",
+        "approval.title": f"bg:{palette.approval_bg} {palette.bright} bold",
+        "approval.subject": f"bg:{palette.approval_bg} {palette.pink}",
+        "approval.badge": f"bg:{palette.approval_bg} {palette.error} bold",
+        "approval.hint": f"bg:{palette.approval_bg} {palette.muted}",
+        "approval.key": f"bg:{palette.approval_pill_bg} {palette.pink} bold",
+        "approval.key.primary": f"bg:{palette.pink} {palette.bar_bg} bold",
+        "approval.key.danger": f"bg:{palette.approval_pill_bg} {palette.error} bold",
         "completion-menu": f"bg:{palette.bar_bg} {palette.bar_fg}",
         "completion-menu.completion": f"bg:{palette.bar_bg} {palette.bar_fg}",
         "completion-menu.completion.current": f"bg:{palette.selection_bg} {palette.bright} bold",

@@ -44,21 +44,27 @@ def test_streaming_assistant_and_thinking_append_to_same_entry() -> None:
 
 def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript = TranscriptState()
-    transcript.add_tool_call("run_command", "pytest -q")
+    transcript.add_tool_call("run_command", "pytest -q", call_id="c1")
+    running = _plain(transcript.render_lines())
+    assert "▶ Ran run_command" in running
+    assert "└─ pytest -q · running" in running
+
     transcript.add_tool_result(
-        "run_command",
+        "run_command pytest -q",
         "2 passed\n",
         tool_name="run_command",
         exit_code=0,
         line_count=1,
+        call_id="c1",
     )
     diff = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new"
     transcript.add_diff("app.py", diff)
 
     collapsed = _plain(transcript.render_lines())
-    assert "▶ run_command pytest -q" in collapsed
-    assert "✓ run_command · exit 0 · 1 lines (click to expand)" in collapsed
-    assert "✎ app.py +1 −1" in collapsed
+    assert "▶ Ran run_command" not in collapsed
+    assert collapsed == (
+        "  ✓ Ran run_command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
+    )
     assert "+new" not in collapsed
 
     assert transcript.toggle_tool_outputs() is True
@@ -188,3 +194,31 @@ def test_per_entry_click_expands_thinking_and_linked_tool_result() -> None:
     transcript.toggle_entry(1)
     assert "hello" not in _plain(transcript.render_lines())
     assert "internal plan" in _plain(transcript.render_lines())
+
+
+def test_user_thinking_tool_and_assistant_render_with_distinct_lanes() -> None:
+    transcript = TranscriptState(show_thinking=True, show_tool_outputs=True)
+    transcript.add_user("Inspect repo\nplease")
+    transcript.add_thinking_delta("checking layout")
+    transcript.add_tool_call("read_file", "README.md", call_id="r1")
+    transcript.add_tool_result(
+        "read_file README.md",
+        "line 1\n",
+        tool_name="read_file",
+        line_count=1,
+        call_id="r1",
+    )
+    transcript.add_assistant_delta("Done.")
+
+    lines = transcript.render_lines()
+    styles = {style for line in lines for style, _ in line}
+    rendered = _plain(lines)
+    assert " ▎ ❯ Inspect repo" in rendered
+    assert " ▎   please" in rendered
+    assert "  ┆ checking layout" in rendered
+    assert "    │ line 1" in rendered
+    assert "class:transcript.user.text" in styles
+    assert "class:transcript.thinking" in styles
+    assert "class:transcript.tool.rail" in styles
+    assert "class:transcript.tool.body" in styles
+    assert "class:transcript.assistant" in styles

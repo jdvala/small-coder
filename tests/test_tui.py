@@ -181,6 +181,9 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     tui._busy = True
     header_text = "".join(part[1] for part in tui._header_fragments())
     assert "working" not in header_text
+    assert "✦ small-coder" in header_text
+    assert tui.settings.agent.model in header_text
+    assert "strict" in header_text
     top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
     assert "working" in top_rule
     assert "───" in top_rule
@@ -192,7 +195,8 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert "working" not in idle_top_rule
     assert set(idle_top_rule) == {"─"}
     approval_height = cast(Dimension, tui.approval_content_window.height)
-    assert approval_height.max == 5
+    assert approval_height.min == 1
+    assert approval_height.max == 1
     assert len(tui.approval_panel.children) == 2
     editor_height = cast(Dimension, tui.editor.window.height)
     assert editor_height.min == 3
@@ -321,16 +325,14 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     )
     fragments = _approval_fragments(info)
     text = "".join(part[1] for part in fragments)
-    assert text.count("\n") <= 5
-    assert "Confirm write" in text
-    assert "+new" in text
-    assert "+more" not in text
-    assert "more lines" in text
-    assert not text.endswith("\n")
+    assert "\n" not in text
+    assert "Allow  write_file  app.py" in text
 
     hint = "".join(part[1] for part in _approval_hint_fragments(info))
-    assert "[y/Enter] allow once" in hint
-    assert "[s] same target" in hint
+    assert "Enter/y" in hint
+    assert "Allow" in hint
+    assert "This target" in hint
+    assert "All write_file" in hint
 
     protected = ApprovalPromptInfo(
         call=info.call,
@@ -339,10 +341,13 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
         reason=info.reason,
         person_only=True,
     )
+    protected_text = "".join(part[1] for part in _approval_fragments(protected))
+    assert "\n" not in protected_text
+    assert "Protected  write_file  .env  (person only)" in protected_text
     protected_hint = "".join(part[1] for part in _approval_hint_fragments(protected))
-    assert "[y/Enter] allow once" in protected_hint
-    assert "[s]" not in protected_hint
-    assert "[t]" not in protected_hint
+    assert "Enter/y" in protected_hint
+    assert "This target" not in protected_hint
+    assert "All write_file" not in protected_hint
 
 
 def test_transcript_mouse_wheel_scrolls_and_follows_bottom() -> None:
@@ -388,14 +393,15 @@ def test_transcript_click_toggles_clicked_entry() -> None:
     assert content.line_count > 0
 
     def click(y: int) -> None:
-        control.mouse_handler(
-            MouseEvent(
-                position=Point(x=2, y=y),
-                event_type=MouseEventType.MOUSE_DOWN,
-                button=MouseButton.LEFT,
-                modifiers=frozenset(),
+        for event_type in (MouseEventType.MOUSE_DOWN, MouseEventType.MOUSE_UP):
+            control.mouse_handler(
+                MouseEvent(
+                    position=Point(x=2, y=y),
+                    event_type=event_type,
+                    button=MouseButton.LEFT,
+                    modifiers=frozenset(),
+                )
             )
-        )
 
     line_texts = [
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
@@ -411,10 +417,63 @@ def test_transcript_click_toggles_clicked_entry() -> None:
     line_texts = [
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
     ]
-    tool_row = next(i for i, line in enumerate(line_texts) if "▶ read_file demo.txt" in line)
+    tool_row = next(i for i, line in enumerate(line_texts) if "✓ Ran read_file" in line)
     click(tool_row)
     content = control.create_content(width=60, height=10)
     rendered = "\n".join(
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
     )
     assert "file body" in rendered
+
+
+def test_transcript_drag_selects_and_copies_text() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta("alpha beta\nsecond line")
+    copied: list[str] = []
+    control = TranscriptControl(transcript, on_copy=copied.append)
+    content = control.create_content(width=60, height=10)
+    rows = ["".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)]
+    first = next(i for i, text in enumerate(rows) if text == "alpha beta")
+    second = next(i for i, text in enumerate(rows) if text == "second line")
+
+    def mouse(event_type: MouseEventType, x: int, y: int) -> None:
+        control.mouse_handler(
+            MouseEvent(
+                position=Point(x=x, y=y),
+                event_type=event_type,
+                button=MouseButton.LEFT,
+                modifiers=frozenset(),
+            )
+        )
+
+    mouse(MouseEventType.MOUSE_DOWN, 0, first)
+    mouse(MouseEventType.MOUSE_MOVE, 4, first)
+    content = control.create_content(width=60, height=10)
+    highlighted = "".join(
+        part[1] for part in content.get_line(first) if part[0] == "class:transcript.selected"
+    )
+    assert highlighted == "alph"
+    mouse(MouseEventType.MOUSE_UP, 5, first)
+    assert copied[-1] == "alpha"
+
+    mouse(MouseEventType.MOUSE_DOWN, 0, second)
+    mouse(MouseEventType.MOUSE_MOVE, 1, second)
+    mouse(MouseEventType.MOUSE_UP, 1, second)
+    assert copied[-1] == "s"
+
+    mouse(MouseEventType.MOUSE_DOWN, 6, first)
+    mouse(MouseEventType.MOUSE_MOVE, 6, second)
+    mouse(MouseEventType.MOUSE_UP, 6, second)
+    assert copied[-1] == "beta\nsecond"
+
+
+def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    copied: list[str] = []
+    monkeypatch.setattr("small_coder.tui._copy_to_clipboard", copied.append)
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui._copy_selection("selected text")
+    assert copied == ["selected text"]

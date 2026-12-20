@@ -37,6 +37,7 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
         "transcript.code.block",
         "transcript.link",
         "transcript.rule",
+        "transcript.selected",
         "transcript.tool",
         "transcript.ok",
         "transcript.error",

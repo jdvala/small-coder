@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import AsyncIterable, Callable, Iterator, Sequence
@@ -37,7 +39,8 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.menus import CompletionsMenu
-from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import TextArea
 from pydantic_ai import Agent, CancellationToken, RunCancelled
 from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded, UserError
@@ -92,7 +95,6 @@ TUI_STYLE = build_tui_style()
 
 _ESCAPE_FLUSH_SECONDS = 0.05
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
-_MAX_APPROVAL_DIFF_LINES = 2
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
@@ -380,10 +382,18 @@ def _error_text(exc: Exception, settings: AppSettings) -> str:
 class TranscriptControl(UIControl):
     """Renders a wrapped transcript viewport with tail-following and scrollback."""
 
-    def __init__(self, transcript: TranscriptState) -> None:
+    def __init__(
+        self,
+        transcript: TranscriptState,
+        *,
+        on_change: Callable[[], None] | None = None,
+        on_copy: Callable[[str], None] | None = None,
+    ) -> None:
         self.transcript = transcript
         self.follow = True
         self.scroll_offset = 0
+        self._on_change = on_change
+        self._on_copy = on_copy
         self._dirty = True
         self._cache_width = 0
         self._wrapped: list[StyledLine] = []
@@ -391,6 +401,10 @@ class TranscriptControl(UIControl):
         self._last_height = 10
         self._visible_start = 0
         self._visible_width = 80
+        self._selection_anchor: tuple[int, int] | None = None
+        self._selection_focus: tuple[int, int] | None = None
+        self._selecting = False
+        self._dragged = False
 
     def invalidate(self) -> None:
         self._dirty = True
@@ -422,9 +436,19 @@ class TranscriptControl(UIControl):
 
         def get_line(index: int) -> StyleAndTextTuples:
             target = start + index
-            if 0 <= target < len(wrapped):
-                return cast(StyleAndTextTuples, wrapped[target])
-            return []
+            if not (0 <= target < len(wrapped)):
+                return []
+            line = wrapped[target]
+            bounds = self._selection_bounds()
+            if bounds is None:
+                return cast(StyleAndTextTuples, line)
+            (start_line, start_char), (end_line, end_char) = bounds
+            if not (start_line <= target <= end_line):
+                return cast(StyleAndTextTuples, line)
+            text = _line_text(line)
+            left = start_char if target == start_line else 0
+            right = end_char if target == end_line else len(text)
+            return cast(StyleAndTextTuples, _highlight_line(line, left, right))
 
         return UIContent(
             get_line=get_line,
@@ -454,6 +478,49 @@ class TranscriptControl(UIControl):
             return None
         return self._line_sources[line_index]
 
+    def _position_at(self, event: MouseEvent) -> tuple[int, int] | None:
+        line_index = self._visible_start + event.position.y
+        if line_index < 0 or line_index >= len(self._wrapped):
+            return None
+        text = _line_text(self._wrapped[line_index])
+        return line_index, _visible_to_char_index(text, event.position.x)
+
+    def _selection_bounds(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        if self._selection_anchor is None or self._selection_focus is None:
+            return None
+        start, end = self._selection_anchor, self._selection_focus
+        if start == end:
+            return None
+        return (start, end) if start < end else (end, start)
+
+    def selected_text(self) -> str:
+        bounds = self._selection_bounds()
+        if bounds is None:
+            return ""
+        (start_line, start_char), (end_line, end_char) = bounds
+        parts: list[str] = []
+        for index in range(start_line, min(end_line + 1, len(self._wrapped))):
+            text = _line_text(self._wrapped[index])
+            left = start_char if index == start_line else 0
+            right = end_char if index == end_line else len(text)
+            parts.append(text[left:right])
+        return "\n".join(parts)
+
+    def _clear_selection(self) -> None:
+        self._selection_anchor = None
+        self._selection_focus = None
+        self._selecting = False
+        self._dragged = False
+
+    def _finish_click(self, event: MouseEvent) -> None:
+        entry_index = self._entry_index_at(event)
+        if entry_index is None:
+            return
+        if self.transcript.toggle_entry(entry_index) is not None:
+            self.invalidate()
+            if self._on_change is not None:
+                self._on_change()
+
     def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
         if mouse_event.event_type is MouseEventType.SCROLL_UP:
             self.scroll_up(3)
@@ -461,11 +528,34 @@ class TranscriptControl(UIControl):
         if mouse_event.event_type is MouseEventType.SCROLL_DOWN:
             self.scroll_down(3)
             return None
+        position = self._position_at(mouse_event)
         if mouse_event.event_type is MouseEventType.MOUSE_DOWN:
-            entry_index = self._entry_index_at(mouse_event)
-            if entry_index is not None and self.transcript.toggle_entry(entry_index) is not None:
-                self.invalidate()
-                return None
+            if mouse_event.button is not MouseButton.LEFT or position is None:
+                return NotImplemented
+            self._selection_anchor = position
+            self._selection_focus = position
+            self._selecting = True
+            self._dragged = False
+            return None
+        if mouse_event.event_type is MouseEventType.MOUSE_MOVE:
+            if not self._selecting or position is None:
+                return NotImplemented
+            if position != self._selection_focus:
+                self._dragged = True
+            self._selection_focus = position
+            return None
+        if mouse_event.event_type is MouseEventType.MOUSE_UP and self._selecting:
+            if position is not None:
+                self._selection_focus = position
+            self._selecting = False
+            if self._dragged:
+                text = self.selected_text()
+                if text and self._on_copy is not None:
+                    self._on_copy(text)
+            else:
+                self._clear_selection()
+                self._finish_click(mouse_event)
+            return None
         return NotImplemented
 
 
@@ -609,57 +699,98 @@ def _text_fragment(style: str, text: str) -> tuple[str, str]:
     return (f"class:{style}", text)
 
 
+def _copy_to_clipboard(text: str) -> None:
+    """Copy text using the system clipboard with an OSC 52 fallback."""
+    if not text:
+        return
+    for command in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(command[0]) is None:
+            continue
+        with contextlib.suppress(Exception):
+            subprocess.run(command, input=text.encode("utf-8"), check=False, timeout=2)
+            return
+    with contextlib.suppress(Exception):
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        output = get_app().output
+        output.write_raw(f"\x1b]52;c;{payload}\x07")
+        output.flush()
+
+
+def _visible_to_char_index(text: str, visual_x: int) -> int:
+    """Translate a screen column into a character index within `text`."""
+    if visual_x <= 0:
+        return 0
+    used = 0
+    for index, char in enumerate(text):
+        width = max(1, get_cwidth(char))
+        if used + width > visual_x:
+            return index
+        used += width
+    return len(text)
+
+
+def _line_text(line: StyledLine) -> str:
+    return "".join(text for _, text in line)
+
+
+def _highlight_line(line: StyledLine, start: int, end: int) -> StyledLine:
+    """Apply the selection style to character columns [start, end) of a line."""
+    highlighted: StyledLine = []
+    cursor = 0
+    for style, text in line:
+        for char in text:
+            next_cursor = cursor + 1
+            target_style = (
+                "class:transcript.selected" if cursor < end and next_cursor > start else style
+            )
+            if highlighted and highlighted[-1][0] == target_style:
+                highlighted[-1] = (target_style, highlighted[-1][1] + char)
+            else:
+                highlighted.append((target_style, char))
+            cursor = next_cursor
+    return highlighted
+
+
 def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     tool = info.call.tool_name
-    badge = "PERSON ONLY" if info.person_only else info.action
+    subject = " ".join(info.subject.splitlines()).strip()
+    if len(subject) > 64:
+        subject = f"{subject[:61]}..."
     fragments: StyleAndTextTuples = [
-        _text_fragment("approval.title", f" {tool} ({badge})  "),
-        _text_fragment("transcript.assistant", f"{info.reason}\n"),
+        _text_fragment("approval.border", " ▎ "),
+        _text_fragment("approval.title", f"{'Protected' if info.person_only else 'Allow'}  {tool}"),
+        _text_fragment("approval.subject", f"  {subject}"),
     ]
-    subject_lines = [f" {info.subject}"]
     if info.person_only:
-        subject_lines.append(" PERSON ONLY: protected path/rule — session grants disabled.")
-    fragments.append(_text_fragment("transcript.info", f"{subject_lines[0]}\n"))
-    if info.person_only:
-        fragments.append(_text_fragment("transcript.error", f"{subject_lines[1]}\n"))
-    if info.diff_preview:
-        diff_lines = info.diff_preview.splitlines()
-        changed = [line for line in diff_lines if not line.startswith(("+++", "---", "@@"))]
-        preview_lines = changed or diff_lines
-        shown = preview_lines[:_MAX_APPROVAL_DIFF_LINES]
-        for line in shown:
-            style = _approval_diff_style(line)
-            fragments.append(_text_fragment(style, f"   {line}\n"))
-        if len(preview_lines) > len(shown):
-            extra = len(preview_lines) - len(shown)
-            fragments.append(_text_fragment("transcript.faint", f"   … +{extra} more lines\n"))
-    if fragments:
-        last = fragments[-1]
-        fragments[-1] = (last[0], last[1].rstrip("\n"))
+        fragments.append(_text_fragment("approval.badge", "  (person only)"))
     return fragments
 
 
-def _approval_diff_style(line: str) -> str:
-    if line.startswith(("+++", "---")):
-        return "transcript.diff.meta"
-    if line.startswith("@@"):
-        return "transcript.diff.hunk"
-    if line.startswith("+"):
-        return "transcript.diff.add"
-    if line.startswith("-"):
-        return "transcript.diff.del"
-    return "transcript.dim"
-
-
 def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
-    if info.person_only:
-        text = "  [y/Enter] allow once  [n/Esc] deny  [d] deny with reason"
-    else:
-        text = (
-            "  [y/Enter] allow once  [s] same target  [t] tool session  "
-            "[n/Esc] deny  [d] deny with reason"
+    tool = info.call.tool_name
+    fragments: StyleAndTextTuples = [
+        _text_fragment("approval.border", " ▎ "),
+        _text_fragment("approval.key.primary", " Enter/y "),
+        _text_fragment("approval.hint", " Allow   "),
+    ]
+    if not info.person_only:
+        fragments.extend(
+            [
+                _text_fragment("approval.key", " s "),
+                _text_fragment("approval.hint", " This target   "),
+                _text_fragment("approval.key", " t "),
+                _text_fragment("approval.hint", f" All {tool}   "),
+            ]
         )
-    return [_text_fragment("approval.hint", text)]
+    fragments.extend(
+        [
+            _text_fragment("approval.key.danger", " Esc/n "),
+            _text_fragment("approval.hint", " Deny   "),
+            _text_fragment("approval.key", " d "),
+            _text_fragment("approval.hint", " Reason"),
+        ]
+    )
+    return fragments
 
 
 class FullScreenTUI:
@@ -696,7 +827,11 @@ class FullScreenTUI:
         self._last_ctrl_c = 0.0
         self._history_path = history_path
         self._history: History = history or self._make_history(history_path)
-        self.transcript_control = TranscriptControl(self.transcript)
+        self.transcript_control = TranscriptControl(
+            self.transcript,
+            on_change=self._refresh,
+            on_copy=self._copy_selection,
+        )
         self._build_widgets()
         self.app = self._build_app()
         self._add_welcome()
@@ -732,14 +867,16 @@ class FullScreenTUI:
         )
         self.approval_content_window = Window(
             self.approval_control,
-            wrap_lines=True,
-            height=Dimension(min=1, max=5),
+            wrap_lines=False,
+            height=Dimension.exact(1),
             dont_extend_height=True,
             style="class:approval",
         )
         self.approval_hint_window = Window(
             FormattedTextControl(self._approval_hint_for_control),
-            height=1,
+            wrap_lines=False,
+            height=Dimension.exact(1),
+            dont_extend_height=True,
             style="class:approval.hint",
         )
         self.approval_panel = HSplit([self.approval_content_window, self.approval_hint_window])
@@ -818,10 +955,40 @@ class FullScreenTUI:
             return shutil.get_terminal_size((100, 24)).columns
 
     def _header_fragments(self) -> StyleAndTextTuples:
-        return [
+        left: StyleAndTextTuples = [
+            _text_fragment("header.accent", " ✦ "),
             _text_fragment("header", "small-coder"),
             _text_fragment("header.dim", f"  v{__version__}"),
         ]
+        cwd = self.settings.sandbox.working_dir.name or str(self.settings.sandbox.working_dir)
+        if len(cwd) > 20:
+            cwd = f"{cwd[:17]}..."
+        perm = permission_mode_label(self.settings.permissions)
+        perm_style = "header.badge.warn" if perm == "full" else "header.badge"
+        model = self.settings.agent.model
+        right: StyleAndTextTuples = [
+            _text_fragment("header.muted", cwd),
+            _text_fragment("header.dim", " · "),
+            _text_fragment("header.model", model),
+            _text_fragment("header.dim", "  "),
+            _text_fragment(perm_style, f" {perm} "),
+            _text_fragment("header.dim", " "),
+        ]
+        left_width = sum(get_cwidth(part[1]) for part in left)
+        right_width = sum(get_cwidth(part[1]) for part in right)
+        gap = self._term_width() - left_width - right_width
+        if gap < 2:
+            compact_right: StyleAndTextTuples = [
+                _text_fragment(perm_style, f" {perm} "),
+                _text_fragment("header.dim", " "),
+            ]
+            compact_gap = (
+                self._term_width() - left_width - sum(get_cwidth(part[1]) for part in compact_right)
+            )
+            if compact_gap < 2:
+                return left
+            return [*left, _text_fragment("header.dim", " " * compact_gap), *compact_right]
+        return [*left, _text_fragment("header.dim", " " * gap), *right]
 
     def _editor_top_rule_fragments(self) -> StyleAndTextTuples:
         width = max(10, self._term_width())
@@ -1123,6 +1290,10 @@ class FullScreenTUI:
 
     def _on_workspace_ref(self, ref: WorkspaceRef) -> None:
         self.status.active_workspace_ref = ref
+        self._refresh()
+
+    def _copy_selection(self, text: str) -> None:
+        _copy_to_clipboard(text)
         self._refresh()
 
     def _make_approver(self) -> PromptApprover:
