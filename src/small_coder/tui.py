@@ -105,8 +105,8 @@ _BANNER_ROWS: tuple[tuple[str, str, str, str], ...] = (
     (" ▎ ", "╰─╯", "", "   "),
 )
 _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
-    ("header.muted", "minimal 4-tool coding harness"),
-    ("header.dim", "read · write · edit · shell"),
+    ("header.muted", "Coding Harness for Small Models"),
+    ("header.dim", "Tools - read · write · edit · shell"),
 )
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
@@ -1239,11 +1239,16 @@ class FullScreenTUI:
         width = self._term_width()
         if width < 48:
             return self._header_meta_fragments(include_title=True)
-        left_width = 39
-        right_lines = self._banner_right_lines(width - left_width - 4)
+        row_widths = [
+            get_cwidth(bar + open_ch + prompt_ch + close_ch)
+            + get_cwidth(_BANNER_TITLE if index == 0 else _BANNER_SUBTITLES[index - 1][1])
+            for index, (bar, open_ch, prompt_ch, close_ch) in enumerate(_BANNER_ROWS)
+        ]
+        left_width = max(row_widths) + 2
+        right_lines = self._banner_right_lines(width - left_width - 2)
         fragments: StyleAndTextTuples = []
-        for index, ((bar, open_ch, prompt_ch, close_ch), right) in enumerate(
-            zip(_BANNER_ROWS, right_lines, strict=True)
+        for index, ((bar, open_ch, prompt_ch, close_ch), used, right) in enumerate(
+            zip(_BANNER_ROWS, row_widths, right_lines, strict=True)
         ):
             fragments.append(_text_fragment("header.banner.bar", bar))
             fragments.append(_text_fragment("header.banner.emblem", open_ch))
@@ -1251,15 +1256,12 @@ class FullScreenTUI:
                 fragments.append(_text_fragment("header.banner.prompt", prompt_ch))
             fragments.append(_text_fragment("header.banner.emblem", close_ch))
             if index == 0:
-                title_frags = self._banner_title_fragments()
-                fragments.extend(title_frags)
-                used = 8 + len(_BANNER_TITLE)
+                fragments.extend(self._banner_title_fragments())
             else:
                 sub_style, sub_text = _BANNER_SUBTITLES[index - 1]
                 fragments.append(_text_fragment(sub_style, sub_text))
-                used = 8 + len(sub_text)
             if right:
-                pad = max(2, left_width - used)
+                pad = left_width - used
                 fragments.append(_text_fragment("header.dim", f"{' ' * pad}│ "))
                 fragments.append(_text_fragment("header.muted", right))
             fragments.append(_text_fragment("header.dim", "\n"))

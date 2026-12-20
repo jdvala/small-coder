@@ -184,7 +184,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     header_text = "".join(part[1] for part in header_fragments)
     assert "Working" not in header_text
     assert "▎ ╭─╮   small-coder" in header_text
-    assert "▎ │❯│   minimal 4-tool coding harness" in header_text
+    assert "▎ │❯│   Coding Harness for Small Models" in header_text
     banner_lines = header_text.splitlines()[:3]
     pipe_cols = [line.index("│", 8) for line in banner_lines]
     assert len(set(pipe_cols)) == 1
