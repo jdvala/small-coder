@@ -48,6 +48,7 @@ HELP_TEXT = """Commands:
   /permissions <mode>          Switch permission mode (full | auto | read-only)
   /sync-back                   Copy changed files from sandbox to host
   /clear                       Reset conversation history
+  /new                         Wipe context and start a fresh session
   /help                        Show this help
   /exit                        Exit small-coder"""
 
@@ -59,6 +60,7 @@ SLASH_COMMANDS = [
     "/permissions",
     "/sync-back",
     "/clear",
+    "/new",
     "/exit",
 ]
 
@@ -354,6 +356,21 @@ async def run_repl(
 
             text = line.strip()
             if not text:
+                continue
+
+            if text.strip().lower() == "/new":
+                history.clear()
+                session_usage = RunUsage()
+                remembered.clear()
+                if agent is None:
+                    active_agent = build_agent(
+                        settings,
+                        approver=resolved_approver,
+                        remembered=remembered,
+                        on_workspace_ref=_on_ref,
+                        synced_refs=synced_refs,
+                    )
+                console.print("[dim]Started a new session.[/dim]")
                 continue
 
             if text.strip().lower() == "/sync-back":

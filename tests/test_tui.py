@@ -18,6 +18,7 @@ from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
 
+from small_coder.agent import build_agent
 from small_coder.permissions import ApprovalPromptInfo
 from small_coder.settings import AppSettings, SandboxSettings
 from small_coder.tui import (
@@ -755,3 +756,41 @@ def test_slashes_sandbox_command_reports_settings(tmp_path: Path) -> None:
     tui._handle_slash("/sandbox")
     notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
     assert any("synced=yes" in text for text in notices)
+
+
+def test_new_command_wipes_context_usage_and_session_permissions(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="apple-container", working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    old_agent = build_agent(settings)
+    tui.agent = old_agent
+    tui.history.append(cast(Any, object()))
+    tui._queue.append("queued prompt")
+    tui.transcript.add_user("hello")
+    tui.status.session_usage.requests = 3
+    tui.status.session_usage.input_tokens = 1200
+    tui.status.last_context_tokens = 900
+    tui.status.last_turn_summary = "3 reqs"
+    ref = WorkspaceRef(provider="apple-container", id="c-keep")
+    tui.status.active_workspace_ref = ref
+    tui.synced_refs.add("apple-container:c-keep")
+    tui.remembered.add(cast(Any, ("read_file", "foo.py")))
+    tui.permission_state.allowed_tools.add("read_file")
+
+    tui._handle_slash("/new")
+
+    assert tui.history == []
+    assert tui._queue == []
+    assert tui.status.session_usage.requests == 0
+    assert tui.status.session_usage.input_tokens == 0
+    assert tui.status.last_context_tokens == 0
+    assert tui.status.last_turn_summary == ""
+    assert tui.remembered == set()
+    assert tui.permission_state.allowed_tools == set()
+    assert tui.status.active_workspace_ref == ref
+    assert "apple-container:c-keep" in tui.synced_refs
+    assert tui.agent is not old_agent
+    assert not any(e.kind == "user" for e in tui.transcript.entries)
+    assert any("Started a new session." in e.text for e in tui.transcript.entries)
