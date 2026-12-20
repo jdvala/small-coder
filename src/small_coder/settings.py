@@ -31,6 +31,7 @@ class AgentSettings(BaseModel):
     deliberate_thinking: ThinkingLevel = "low"
     routine_thinking: ThinkingLevel = False
     max_thinking_chars: int = Field(default=6_000, gt=0)
+    supports_thinking: bool | None = None
     tool_strict: bool | None = False
 
 
