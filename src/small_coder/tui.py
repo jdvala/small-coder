@@ -116,7 +116,8 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
 )
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
-    "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · /exit"
+    "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · "
+    "/sandbox · /exit"
 )
 _SHORTCUTS_TEXT = (
     "Enter send · Ctrl+J newline · / commands · Esc stop · "
@@ -143,6 +144,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         "Switch permission mode for this session",
     ),
     SlashCommand("/diffs", "", "Show recorded file diffs"),
+    SlashCommand("/sandbox", "", "Show active sandbox status and settings"),
     SlashCommand("/sync-back", "", "Copy changed files from sandbox to host"),
     SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
     SlashCommand("/usage", "", "Show cumulative token usage and context %"),
@@ -171,6 +173,7 @@ _IGNORED_DIRS = frozenset(
 )
 _MAX_PROJECT_FILES = 2000
 _MAX_FILE_SUGGESTIONS = 50
+_MAX_DIFF_LISTING = 8
 
 _PERMISSION_MODES: dict[str, tuple[str, bool]] = {
     "strict": ("read-only", True),
@@ -1718,14 +1721,9 @@ class FullScreenTUI:
             state = "expanded" if expanded else "collapsed"
             self.transcript.add_notice(f"Tool output {state}.", tone="dim")
         elif cmd == "/diffs":
-            diffs = [entry for entry in self.transcript.entries if entry.kind == "diff"]
-            if not diffs:
-                self.transcript.add_notice("No file diffs recorded yet.", tone="dim")
-            else:
-                self.transcript.add_notice(
-                    f"{len(diffs)} diff(s) recorded · press Ctrl+O to expand/collapse.",
-                    tone="dim",
-                )
+            self._show_diffs()
+        elif cmd == "/sandbox":
+            self._show_sandbox()
         elif cmd == "/sync-back":
             if not needs_project_sync(self.settings.sandbox):
                 self.transcript.add_notice(
@@ -1742,6 +1740,47 @@ class FullScreenTUI:
                 f"Unknown command {cmd!r}. Type /help for commands.", tone="error"
             )
         self._refresh()
+
+    def _diff_titles(self) -> list[str]:
+        """Return unique modified file titles from recorded diffs, preserving order."""
+        titles: list[str] = []
+        for entry in self.transcript.entries:
+            if entry.kind == "diff" and entry.title not in titles:
+                titles.append(entry.title)
+        return titles
+
+    def _show_diffs(self) -> None:
+        """Summarize recorded diffs and list the modified file paths."""
+        titles = self._diff_titles()
+        if not titles:
+            self.transcript.add_notice("No file diffs recorded yet.", tone="dim")
+            return
+        shown, extra = titles[:_MAX_DIFF_LISTING], len(titles) - _MAX_DIFF_LISTING
+        listing = ", ".join(shown)
+        if extra > 0:
+            listing = f"{listing} (+{extra} more)"
+        self.transcript.add_notice(
+            f"{len(titles)} diff(s) recorded: {listing} · press Ctrl+O to expand/collapse.",
+            tone="dim",
+        )
+
+    def _show_sandbox(self) -> None:
+        """Summarize the active sandbox backend, container, and mount settings."""
+        sandbox = self.settings.sandbox
+        ref = self.status.active_workspace_ref
+        lines = [f"backend={sandbox.backend}"]
+        if sandbox.backend != "local":
+            lines.append(f"image={sandbox.image}")
+        lines.append(f"container={ref.id if ref is not None else 'none'}")
+        lines.append(
+            f"mount={sandbox.mount_project}  read_only={sandbox.read_only}  "
+            f"internet={sandbox.allow_internet_access}"
+        )
+        synced = (
+            "yes" if ref is not None and f"{ref.provider}:{ref.id}" in self.synced_refs else "no"
+        )
+        lines.append(f"synced={synced}")
+        self.transcript.add_notice("  ".join(lines), tone="dim")
 
     def _set_permissions(self, arg: str) -> None:
         if arg not in _PERMISSION_MODES:

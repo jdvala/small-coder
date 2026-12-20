@@ -692,3 +692,66 @@ async def test_tui_sync_back_command_and_exit_autosync(
         history_path=tmp_path / "history.txt",
     )
     assert events == [("sync", ref), ("destroy", ref)]
+
+
+def test_slashes_diffs_command_lists_modified_files(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    tui._handle_slash("/diffs")
+    assert any("No file diffs recorded yet" in entry.text for entry in tui.transcript.entries)
+
+    tui.transcript.add_diff("src/a.py", "--- a\n+++ b\n")
+    tui.transcript.add_diff("src/b.py", "--- a\n+++ b\n")
+    tui.transcript.add_diff("src/a.py", "--- a\n+++ b\n")
+
+    tui._handle_slash("/diffs")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("2 diff(s) recorded: src/a.py, src/b.py" in text for text in notices)
+
+    for index in range(12):
+        tui.transcript.add_diff(f"src/f{index}.py", "--- a\n+++ b\n")
+    tui._handle_slash("/diffs")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("14 diff(s) recorded: src/a.py, src/b.py, src/f0.py" in text for text in notices)
+    assert any("(+6 more)" in text for text in notices)
+
+
+def test_slashes_sandbox_command_reports_settings(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    tui._handle_slash("/sandbox")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("backend=local" in text and "container=none" in text for text in notices)
+    assert not any("image=" in text for text in notices)
+
+    remote = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="apple-container", working_dir=tmp_path, image="img:test"),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui.settings = remote
+    tui.status.settings = remote
+    tui._handle_slash("/sandbox")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("image=img:test" in text for text in notices)
+
+    ref = WorkspaceRef(provider="apple-container", id="c-1")
+    tui.status.active_workspace_ref = ref
+    tui._handle_slash("/sandbox")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("container=c-1" in text and "synced=no" in text for text in notices)
+
+    tui.synced_refs.add("apple-container:c-1")
+    tui._handle_slash("/sandbox")
+    notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
+    assert any("synced=yes" in text for text in notices)
