@@ -10,6 +10,7 @@ from pydantic_ai import Agent, AgentStreamEvent, RunContext
 from pydantic_ai.exceptions import ModelRetry, ToolFailed, UnexpectedModelBehavior
 from pydantic_ai.messages import (
     ModelMessage,
+    ModelRequest,
     ModelResponse,
     SystemPromptPart,
     TextPart,
@@ -21,13 +22,16 @@ from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, FunctionMo
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
-from pydantic_ai_harness.detect_loops import StreamSample
+from pydantic_ai_harness.detect_loops import DetectedLoop, StreamSample
 
+from small_coder.settings import AgentSettings
 from small_coder.small_model import (
     BoundToolOutputs,
     ExhaustedRetryRecovery,
     SetToolStrict,
     ThinkingBudgetDetector,
+    ThinkingBudgetState,
+    build_adaptive_reasoning,
     build_loop_detector,
     build_tool_output_limits,
 )
@@ -158,3 +162,69 @@ async def test_set_tool_strict_updates_unset_tools_only() -> None:
     updated = await cap.prepare_tools(_dummy_ctx(), tools)
     assert updated[0].strict is False
     assert updated[1].strict is True
+
+
+@pytest.mark.anyio
+async def test_thinking_budget_detector_catches_unclosed_think_tags_in_text() -> None:
+    detector = ThinkingBudgetDetector(max_thinking_chars=20)
+    ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[UserPromptPart("hi")])],
+        pending_messages=[],
+    )
+
+    closed = StreamSample(
+        channel="text",
+        text="<think>short</think> answer",
+        new_chars=27,
+        total_chars=27,
+        tool_name=None,
+    )
+    assert await detector.detect(ctx, closed) is None
+
+    unclosed = StreamSample(
+        channel="text",
+        text="<think>" + ("reasoning " * 4),
+        new_chars=47,
+        total_chars=47,
+        tool_name=None,
+    )
+    rep = await detector.detect(ctx, unclosed)
+    assert rep is not None
+    assert rep.count == 1
+
+
+@pytest.mark.anyio
+async def test_overthinking_retry_forces_thinking_false_on_next_request() -> None:
+    budget_state = ThinkingBudgetState()
+    detector_cap = build_loop_detector(max_thinking_chars=10, budget_state=budget_state)
+    adaptive_cap = build_adaptive_reasoning(
+        AgentSettings(deliberate_thinking="low", routine_thinking=False),
+        budget_state=budget_state,
+    )
+    ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[UserPromptPart("hi")])],
+        pending_messages=[],
+    )
+    assert detector_cap.action is not None and not isinstance(detector_cap.action, str)
+    with pytest.raises(ModelRetry):
+        detector_cap.action(
+            ctx,
+            DetectedLoop(
+                pattern="repeated_thinking",
+                tool_names=(),
+                count=1,
+                window=1,
+                fingerprints=(),
+                message="stop",
+            ),
+        )
+    assert budget_state.suppress_next_thinking is True
+    assert adaptive_cap.select is not None
+    assert adaptive_cap.select(ctx) is False
+    assert budget_state.suppress_next_thinking is False

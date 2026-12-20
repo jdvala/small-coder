@@ -3,12 +3,12 @@
 [agent]
 model = "ollama:qwen4"
 context_window = 32768
-temperature = 0.2
+temperature = 0.6
 max_tokens = 4096
 adaptive_reasoning = true
 deliberate_thinking = "low"
 routine_thinking = false
-max_thinking_chars = 6000
+max_thinking_chars = 2500
 tool_strict = false
 
 [harness]

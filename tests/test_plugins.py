@@ -62,6 +62,7 @@ def test_build_model_ollama_defaults_and_profile(monkeypatch: pytest.MonkeyPatch
     assert model._provider.base_url.rstrip("/") == DEFAULT_OLLAMA_BASE_URL
     assert model.profile.get("context_window") == 65_536
     assert model.profile.get("supports_thinking") is True
+    assert model.profile.get("openai_chat_thinking_false_body") == {"think": False}
 
 
 def test_build_model_custom_openai_compatible_base_url() -> None:
