@@ -109,6 +109,7 @@ class SandboxSettings(BaseModel):
     warm_sandbox: bool = False
     cpus: int | None = Field(default=2, gt=0)
     memory: str | None = "1G"
+    container_user: str | None = "1001"
     read_only: bool = False
     authority: Authority = "operator"
     extra: dict[str, Any] = Field(default_factory=dict)

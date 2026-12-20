@@ -19,6 +19,7 @@ from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded, UserError
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.permissions import RememberedApproval
 from rich import box
 from rich.console import Console
@@ -26,10 +27,16 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from small_coder import __version__
-from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.agent import (
+    CORE_TOOL_NAMES,
+    build_agent,
+    build_usage_limits,
+    build_workspace_ref_destroyer,
+    build_workspace_ref_syncer,
+)
 from small_coder.display import format_usage_summary, make_event_stream_handler
 from small_coder.permissions import Approver, make_terminal_approver
-from small_coder.plugins import PluginError
+from small_coder.plugins import PluginError, needs_project_sync
 from small_coder.settings import AppSettings, load_settings
 from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
 
@@ -38,11 +45,21 @@ HELP_TEXT = """Commands:
   /settings                    Show current configuration summary
   /usage                       Show cumulative session token usage
   /permissions <mode>          Switch permission mode (full | auto | read-only)
+  /sync-back                   Copy changed files from sandbox to host
   /clear                       Reset conversation history
   /help                        Show this help
   /exit                        Exit small-coder"""
 
-SLASH_COMMANDS = ["/help", "/tools", "/settings", "/usage", "/permissions", "/clear", "/exit"]
+SLASH_COMMANDS = [
+    "/help",
+    "/tools",
+    "/settings",
+    "/usage",
+    "/permissions",
+    "/sync-back",
+    "/clear",
+    "/exit",
+]
 
 PromptReader = Callable[[], Awaitable[str]]
 
@@ -131,6 +148,7 @@ async def run_turn(
     usage_limits: UsageLimits,
     console: Console,
     session_usage: RunUsage | None = None,
+    workspace: WorkspaceRef | None = None,
 ) -> tuple[str, list[ModelMessage]]:
     """Run one prompt turn and return `(output_text, updated_history)`."""
     started = time.perf_counter()
@@ -139,6 +157,7 @@ async def run_turn(
         message_history=message_history or None,
         usage_limits=usage_limits,
         event_stream_handler=make_event_stream_handler(console),
+        workspace=workspace,
     )
     elapsed = time.perf_counter() - started
     if session_usage is not None:
@@ -265,6 +284,25 @@ def _format_turn_error(exc: Exception, settings: AppSettings) -> str:
     return msg
 
 
+async def _cleanup_sandbox_ref(
+    settings: AppSettings, active_ref: WorkspaceRef | None, console: Console
+) -> None:
+    if active_ref is None:
+        return
+    if needs_project_sync(settings.sandbox):
+        syncer = build_workspace_ref_syncer(settings.sandbox)
+        try:
+            count = await syncer(active_ref)
+        except Exception as exc:
+            console.print(f"[red]Sync-back failed: {escape(str(exc))}[/red]")
+        else:
+            if count > 0:
+                console.print(f"[dim]Synced {count} changed file(s) from sandbox.[/dim]")
+    if not settings.sandbox.keep_sandbox:
+        destroyer = build_workspace_ref_destroyer(settings.sandbox)
+        await destroyer(active_ref)
+
+
 async def run_repl(
     settings: AppSettings,
     *,
@@ -278,8 +316,21 @@ async def run_repl(
         await run_fullscreen_repl(settings, agent=agent)
         return
     remembered: set[RememberedApproval] = set()
+    synced_refs: set[str] = set()
     resolved_approver = approver or make_terminal_approver(console)
-    active_agent = agent or build_agent(settings, approver=resolved_approver, remembered=remembered)
+    active_ref: WorkspaceRef | None = None
+
+    def _on_ref(ref: WorkspaceRef) -> None:
+        nonlocal active_ref
+        active_ref = ref
+
+    active_agent = agent or build_agent(
+        settings,
+        approver=resolved_approver,
+        remembered=remembered,
+        on_workspace_ref=_on_ref,
+        synced_refs=synced_refs,
+    )
     limits = build_usage_limits(settings.harness)
     history: list[ModelMessage] = []
     session_usage = RunUsage()
@@ -287,44 +338,75 @@ async def run_repl(
 
     _print_banner(settings, console)
 
-    while True:
-        try:
-            line = await read_prompt()
-        except (EOFError, KeyboardInterrupt):
-            console.print()
-            break
-
-        text = line.strip()
-        if not text:
-            continue
-
-        handled, should_exit, updated = handle_slash_command(
-            text, settings, history, console, session_usage=session_usage
-        )
-        if handled:
-            if should_exit:
+    try:
+        while True:
+            try:
+                line = await read_prompt()
+            except (EOFError, KeyboardInterrupt):
+                console.print()
                 break
-            if updated is not settings:
-                settings = updated
-                active_agent = build_agent(
-                    settings, approver=resolved_approver, remembered=remembered
-                )
-            continue
 
-        console.print()
-        try:
-            _, history = await run_turn(
-                active_agent,
-                text,
-                message_history=history,
-                usage_limits=limits,
-                console=console,
-                session_usage=session_usage,
+            text = line.strip()
+            if not text:
+                continue
+
+            if text.strip().lower() == "/sync-back":
+                if not needs_project_sync(settings.sandbox):
+                    console.print(
+                        "[dim]Sync-back is only needed for unmounted sandboxes "
+                        "(apple-container, smol).[/dim]"
+                    )
+                elif active_ref is None:
+                    console.print("[dim]No active sandbox container yet.[/dim]")
+                else:
+                    syncer = build_workspace_ref_syncer(settings.sandbox)
+                    try:
+                        count = await syncer(active_ref)
+                    except Exception as exc:
+                        console.print(f"[red]Sync-back failed: {escape(str(exc))}[/red]")
+                    else:
+                        msg = (
+                            f"Synced {count} changed file(s) from sandbox."
+                            if count > 0
+                            else "No changed files in sandbox."
+                        )
+                        console.print(f"[dim]{msg}[/dim]")
+                continue
+
+            handled, should_exit, updated = handle_slash_command(
+                text, settings, history, console, session_usage=session_usage
             )
-        except KeyboardInterrupt:
-            console.print("\n[yellow]Interrupted current turn.[/yellow]")
-        except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
-            console.print(f"[red]{escape(_format_turn_error(exc, settings))}[/red]")
+            if handled:
+                if should_exit:
+                    break
+                if updated is not settings:
+                    settings = updated
+                    active_agent = build_agent(
+                        settings,
+                        approver=resolved_approver,
+                        remembered=remembered,
+                        on_workspace_ref=_on_ref,
+                        synced_refs=synced_refs,
+                    )
+                continue
+
+            console.print()
+            try:
+                _, history = await run_turn(
+                    active_agent,
+                    text,
+                    message_history=history,
+                    usage_limits=limits,
+                    console=console,
+                    session_usage=session_usage,
+                    workspace=active_ref,
+                )
+            except KeyboardInterrupt:
+                console.print("\n[yellow]Interrupted current turn.[/yellow]")
+            except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
+                console.print(f"[red]{escape(_format_turn_error(exc, settings))}[/red]")
+    finally:
+        await _cleanup_sandbox_ref(settings, active_ref, console)
 
 
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
@@ -340,14 +422,25 @@ async def _run_cli(args: argparse.Namespace, console: Console) -> int:
 
     if args.prompt:
         prompt = " ".join(args.prompt)
-        agent = build_agent(settings, approver=make_terminal_approver(console))
-        await run_turn(
-            agent,
-            prompt,
-            message_history=[],
-            usage_limits=build_usage_limits(settings.harness),
-            console=console,
+        active_ref: WorkspaceRef | None = None
+
+        def _on_ref(ref: WorkspaceRef) -> None:
+            nonlocal active_ref
+            active_ref = ref
+
+        agent = build_agent(
+            settings, approver=make_terminal_approver(console), on_workspace_ref=_on_ref
         )
+        try:
+            await run_turn(
+                agent,
+                prompt,
+                message_history=[],
+                usage_limits=build_usage_limits(settings.harness),
+                console=console,
+            )
+        finally:
+            await _cleanup_sandbox_ref(settings, active_ref, console)
         return 0
 
     await run_repl(settings, console=console)

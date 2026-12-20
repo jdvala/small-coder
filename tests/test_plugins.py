@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import SecretStr
@@ -29,6 +29,7 @@ from small_coder.plugins import (
     parse_memory_mb,
     resolve_capability,
     resolve_workspace,
+    sync_back_workspace_files,
     sync_workspace_files,
     warm_workspace,
 )
@@ -122,6 +123,7 @@ def test_resolve_workspace_builtin_backends(tmp_path: Path) -> None:
     )
     assert isinstance(docker, DockerContainer)
     assert "--volume" in docker.docker_args
+    assert "--user" in docker.docker_args and "1001" in docker.docker_args
 
     docker_ro = resolve_workspace(
         SandboxSettings(backend="docker", working_dir=tmp_path, mount_project=True, read_only=True)
@@ -302,20 +304,136 @@ async def test_sync_project_capability_skips_venv_on_darwin_and_runs_uv_sync_whe
         async def run(self, command: str, **kwargs: Any) -> Any:
             _ = kwargs
             commands.append(command)
-            return None
+            return type("Res", (), {"exit_code": 0})()
 
     ctx_online = RunContext(deps=None, model=TestModel(), usage=RunUsage())
     ctx_online = ctx_online  # type: ignore[assignment]
     object.__setattr__(ctx_online, "workspace", FakeWorkspace())
 
-    online_cap = SyncProjectCapability(host_dir=src, allow_internet_access=True)
+    statuses: list[str] = []
+    online_cap = SyncProjectCapability(
+        host_dir=src, allow_internet_access=True, on_status=statuses.append
+    )
     await online_cap.before_run(ctx_online)
-    assert written == ["pyproject.toml"]
-    assert len(commands) == 1 and "uv sync" in commands[0]
+    assert written == [".small_coder_sync.tar.gz"]
+    assert any("tar -xzf .small_coder_sync.tar.gz" in cmd for cmd in commands)
+    assert any("uv sync" in cmd for cmd in commands)
+    assert any("Starting sandbox..." in s for s in statuses)
+    assert any("Synced 1 files" in s for s in statuses)
+    assert any("Sandbox dependencies ready." in s for s in statuses)
 
     commands.clear()
     written.clear()
     offline_cap = SyncProjectCapability(host_dir=src, allow_internet_access=False)
     await offline_cap.before_run(ctx_online)
-    assert written == ["pyproject.toml"]
-    assert commands == []
+    assert written == [".small_coder_sync.tar.gz"]
+    assert not any("uv sync" in cmd for cmd in commands)
+
+
+@pytest.mark.anyio
+async def test_sync_back_workspace_files_copies_changed_and_skips_excluded(
+    tmp_path: Path,
+) -> None:
+    import io
+    import tarfile
+
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "unchanged.py").write_text("same\n")
+    (host / "app.py").write_text("old\n")
+    (host / ".venv").mkdir()
+    (host / ".venv" / "keep.txt").write_text("host-venv\n")
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        entries = {
+            "unchanged.py": b"same\n",
+            "app.py": b"new\n",
+            "sub/added.py": b"added\n",
+            ".venv/keep.txt": b"container-venv\n",
+            ".git/HEAD": b"ref: bad\n",
+            ".small_coder_sync.tar.gz": b"temp",
+        }
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    archive_bytes = buf.getvalue()
+
+    commands: list[str] = []
+
+    class FakeWorkspace:
+        read_only = False
+
+        async def run(self, command: str, **kwargs: Any) -> Any:
+            commands.append(command)
+            return type("Res", (), {"exit_code": 0, "stderr": ""})()
+
+        async def read_bytes(self, path: str) -> bytes:
+            assert path == ".small_coder_sync_back.tar.gz"
+            return archive_bytes
+
+    changed = await sync_back_workspace_files(cast(Any, FakeWorkspace()), host)
+    assert changed == 2
+    assert (host / "app.py").read_text() == "new\n"
+    assert (host / "sub" / "added.py").read_text() == "added\n"
+    assert (host / "unchanged.py").read_text() == "same\n"
+    assert (host / ".venv" / "keep.txt").read_text() == "host-venv\n"
+    assert not (host / ".git").exists()
+    assert not (host / ".small_coder_sync.tar.gz").exists()
+    assert any("rm -f .small_coder_sync_back.tar.gz" in c for c in commands)
+
+
+@pytest.mark.anyio
+async def test_sync_project_capability_shares_synced_refs_across_rebuilds(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "repo"
+    src.mkdir()
+    (src / "main.py").write_text("print('hi')\n")
+
+    shared_synced: set[str] = set()
+    statuses: list[str] = []
+    writes: list[str] = []
+
+    class FakeWorkspace:
+        read_only = False
+        ref = WorkspaceRef(provider="apple-container", id="c-shared")
+
+        async def working_dir(self) -> str:
+            return "/workspace"
+
+        async def write_bytes(self, path: str, data: bytes) -> None:
+            writes.append(path)
+
+        async def run(self, command: str, **kwargs: Any) -> Any:
+            return type("Res", (), {"exit_code": 0})()
+
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    ctx = RunContext(
+        deps=ctx.deps,
+        model=ctx.model,
+        usage=ctx.usage,
+        workspace=cast(Any, FakeWorkspace()),
+    )
+
+    cap1 = SyncProjectCapability(
+        host_dir=src,
+        on_status=statuses.append,
+        synced_refs=shared_synced,
+    )
+    await cap1.before_run(ctx)
+    assert len(writes) == 1
+    assert "apple-container:c-shared" in shared_synced
+
+    # Simulate rebuilding the agent (e.g. /permissions switch) with the same shared set.
+    writes.clear()
+    statuses.clear()
+    cap2 = SyncProjectCapability(
+        host_dir=src,
+        on_status=statuses.append,
+        synced_refs=shared_synced,
+    )
+    await cap2.before_run(ctx)
+    assert writes == []
+    assert statuses == []
