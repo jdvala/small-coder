@@ -803,7 +803,7 @@ def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     tool = info.call.tool_name
     fragments: StyleAndTextTuples = [
         _text_fragment("approval.border", " ▎ "),
-        _text_fragment("approval.key.primary", " Enter/y "),
+        _text_fragment("approval.key.primary", " Enter "),
         _text_fragment("approval.hint", " Allow   "),
     ]
     if not info.person_only:
@@ -817,7 +817,7 @@ def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
         )
     fragments.extend(
         [
-            _text_fragment("approval.key.danger", " Esc/n "),
+            _text_fragment("approval.key.danger", " Esc "),
             _text_fragment("approval.hint", " Deny   "),
             _text_fragment("approval.key", " d "),
             _text_fragment("approval.hint", " Reason"),
