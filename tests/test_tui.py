@@ -10,6 +10,7 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import Dimension
 from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceRef
@@ -26,6 +27,7 @@ from small_coder.tui import (
     TranscriptStreamDisplay,
     _approval_choice_for_key,
     format_footer_line,
+    format_footer_lines,
     format_sandbox_label,
     list_project_files,
 )
@@ -76,6 +78,16 @@ def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
     busy = format_footer_line(state, width=120, busy=True, scrolled=True)
     assert "● working" in busy
     assert "↑ scrolled" in busy
+
+    meta, hint = format_footer_lines(state, width=120)
+    assert meta == format_footer_line(state, width=120)
+    assert "Enter send" in hint
+
+    state.last_turn_summary = "1943 in · 42 out · 1 req · 9.0s (4.7 tok/s)"
+    _, usage = format_footer_lines(state, width=120)
+    assert usage.strip() == state.last_turn_summary
+    _, narrow_usage = format_footer_lines(state, width=20)
+    assert len(narrow_usage) <= 20
 
 
 def test_approval_key_choices_and_person_only_guard() -> None:
@@ -160,6 +172,10 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     )
     tui = FullScreenTUI(settings, history=InMemoryHistory())
     assert tui.app.full_screen is True
+    editor_height = cast(Dimension, tui.editor.window.height)
+    assert editor_height.min == 3
+    assert editor_height.max == 3
+    assert len(tui.editor_container.children) == 3
 
     tui._handle_slash("/permissions strict")
     assert tui.settings.permissions.mode == "read-only"
@@ -237,3 +253,37 @@ def test_at_file_completion_finds_fuzzy_matches_and_skips_ignored(tmp_path: Path
     prompt_completer = PromptCompleter(tmp_path)
     slash = list(prompt_completer.get_completions(Document("/set"), CompleteEvent()))
     assert [c.text for c in slash] == ["/settings"]
+
+
+@pytest.mark.anyio
+async def test_turn_usage_is_rendered_in_footer_not_transcript(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    class FakeResult:
+        usage = RunUsage(
+            input_tokens=1943,
+            output_tokens=42,
+            output_reasoning_tokens=25,
+            requests=1,
+        )
+
+        def all_messages(self) -> list[Any]:
+            return []
+
+    class FakeAgent:
+        async def run(self, *args: Any, **kwargs: Any) -> FakeResult:
+            return FakeResult()
+
+    tui.agent = cast(Any, FakeAgent())
+    tui._busy = True
+    await tui._run_turn("summarize the repo")
+
+    assert tui.status.last_turn_summary.startswith("1943 in · 42 out · 25 reasoning · 1 req")
+    assert all(entry.kind != "meta" for entry in tui.transcript.entries)
+    assert tui.status.session_usage.input_tokens == 1943
+    assert tui.status.session_usage.output_tokens == 42
