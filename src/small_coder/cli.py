@@ -276,6 +276,15 @@ def _make_default_prompt_reader() -> PromptReader:
     return read_plain
 
 
+def _make_sandbox_status_printer(console: Console) -> Callable[[str], None]:
+    """Return a callback that prints sandbox status updates cleanly."""
+
+    def on_status(message: str) -> None:
+        console.print(f"[dim]• {escape(message)}[/dim]")
+
+    return on_status
+
+
 def _print_banner(settings: AppSettings, console: Console) -> None:
     body = (
         f"[bold cyan]small-coder[/bold cyan] "
@@ -345,6 +354,7 @@ async def run_repl(
         remembered=remembered,
         on_workspace_ref=_on_ref,
         synced_refs=synced_refs,
+        on_sandbox_status=_make_sandbox_status_printer(console),
     )
     limits = build_usage_limits(settings.harness)
     history: list[ModelMessage] = []
@@ -376,6 +386,7 @@ async def run_repl(
                         remembered=remembered,
                         on_workspace_ref=_on_ref,
                         synced_refs=synced_refs,
+                        on_sandbox_status=_make_sandbox_status_printer(console),
                     )
                 console.print("[dim]Started a new session.[/dim]")
                 continue
@@ -417,6 +428,7 @@ async def run_repl(
                         remembered=remembered,
                         on_workspace_ref=_on_ref,
                         synced_refs=synced_refs,
+                        on_sandbox_status=_make_sandbox_status_printer(console),
                     )
                 continue
 
@@ -467,7 +479,10 @@ async def _run_cli(args: argparse.Namespace, console: Console) -> int:
             active_ref = ref
 
         agent = build_agent(
-            settings, approver=make_terminal_approver(console), on_workspace_ref=_on_ref
+            settings,
+            approver=make_terminal_approver(console),
+            on_workspace_ref=_on_ref,
+            on_sandbox_status=_make_sandbox_status_printer(console),
         )
         try:
             await run_turn(

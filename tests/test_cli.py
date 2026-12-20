@@ -29,6 +29,7 @@ from rich.console import Console
 from small_coder import __version__
 from small_coder.agent import build_agent, build_usage_limits
 from small_coder.cli import (
+    _make_sandbox_status_printer,
     apply_cli_overrides,
     build_parser,
     handle_slash_command,
@@ -356,3 +357,79 @@ def test_stream_display_captures_diffs_commands_and_tool_outputs() -> None:
     expanded = expand_buf.getvalue()
     assert "b.py" in expanded
     assert "bar.py" in expanded
+
+
+def test_make_sandbox_status_printer_prints_escaped_message() -> None:
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, no_color=True)
+
+    on_status = _make_sandbox_status_printer(console)
+    on_status("starting [bold]sandbox[/bold]")
+
+    out = buf.getvalue()
+    # Brackets are escaped so they render literally instead of as markup.
+    assert "• starting [bold]sandbox[/bold]" in out
+    assert "[dim]" not in out
+
+
+@pytest.mark.anyio
+async def test_run_repl_forwards_on_sandbox_status_to_build_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    captured: list[object] = []
+
+    def fake_build_agent(*args: object, **kwargs: object) -> object:
+        captured.append(kwargs.get("on_sandbox_status"))
+        return object()
+
+    import small_coder.cli as cli_module
+
+    inputs = iter(["/exit"])
+
+    async def fake_prompt() -> str:
+        return next(inputs)
+
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, no_color=True)
+    monkeypatch.setattr(cli_module, "build_agent", fake_build_agent)
+    await cli_module.run_repl(settings, console=console, prompt_fn=fake_prompt)
+
+    assert len(captured) == 1
+    on_status = captured[0]
+    assert callable(on_status)
+
+
+@pytest.mark.anyio
+async def test_run_cli_forwards_on_sandbox_status_to_build_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[object] = []
+
+    def fake_build_agent(*args: object, **kwargs: object) -> object:
+        captured.append(kwargs.get("on_sandbox_status"))
+        return object()
+
+    import small_coder.cli as cli_module
+
+    async def fake_run_turn(*args: object, **kwargs: object) -> tuple[str, list[object]]:
+        return "", []
+
+    async def fake_cleanup(*args: object, **kwargs: object) -> None:
+        return None
+
+    args = cli_module.build_parser().parse_args(["hello"])
+    args.config = None
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, no_color=True)
+    monkeypatch.setattr(cli_module, "build_agent", fake_build_agent)
+    monkeypatch.setattr(cli_module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(cli_module, "_cleanup_sandbox_ref", fake_cleanup)
+    await cli_module._run_cli(args, console)
+
+    assert len(captured) == 1
+    on_status = captured[0]
+    assert callable(on_status)
