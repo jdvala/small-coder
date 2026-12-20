@@ -19,9 +19,9 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
     expected = {
         "header",
         "header.rule",
-        "header.status",
         "footer",
         "editor.rule",
+        "editor.status",
         "editor.border",
         "editor.title",
         "text-area",
