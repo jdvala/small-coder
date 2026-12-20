@@ -7,14 +7,17 @@ from io import StringIO
 from pathlib import Path
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, FunctionModel
+from pydantic_ai.usage import RunUsage
 from rich.console import Console
 
 from small_coder.agent import build_agent, build_usage_limits
 from small_coder.cli import (
+    _RichStreamDisplay,
     apply_cli_overrides,
     build_parser,
+    format_usage_summary,
     handle_slash_command,
     main,
     run_turn,
@@ -87,6 +90,35 @@ async def test_run_turn_streams_output_and_updates_history(tmp_path: Path) -> No
     rendered = buf.getvalue()
     assert "...thinking" in rendered
     assert "All tests pass." in rendered
+    assert "req" in rendered
+
+
+def test_rich_stream_display_handles_thinking_text_rejection_and_tools() -> None:
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, no_color=True)
+    display = _RichStreamDisplay(console)
+
+    display.on_thinking("step 1")
+    display.on_rejected()
+    display.on_thinking("step 2")
+    display.on_text("**done**")
+    display.on_tool_call(ToolCallPart("read_file", {"path": "foo.py"}))
+    display.finish()
+
+    out = buf.getvalue()
+    assert "Retrying" in out or "retrying" in out
+    assert "Thought (6 chars)" in out
+    assert "read_file" in out
+
+
+def test_format_usage_summary_includes_reasoning_and_speed() -> None:
+    usage = RunUsage(input_tokens=100, output_tokens=50, output_reasoning_tokens=20, requests=1)
+    summary = format_usage_summary(usage, 2.0)
+    assert "100 in" in summary
+    assert "50 out" in summary
+    assert "20 reasoning" in summary
+    assert "1 req" in summary
+    assert "25.0 tok/s" in summary
 
 
 def test_slash_commands_handle_tools_settings_permissions_and_clear() -> None:
