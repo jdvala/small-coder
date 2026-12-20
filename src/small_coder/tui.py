@@ -12,7 +12,7 @@ import time
 from collections.abc import AsyncIterable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from prompt_toolkit import Application
 from prompt_toolkit.application.current import get_app
@@ -37,6 +37,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from prompt_toolkit.widgets import TextArea
 from pydantic_ai import Agent, CancellationToken, RunCancelled
 from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded, UserError
@@ -83,6 +84,9 @@ from small_coder.tui_transcript import (
     TranscriptState,
     wrap_styled_lines,
 )
+
+if TYPE_CHECKING:
+    from prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
 
 TUI_STYLE = build_tui_style()
 
@@ -431,6 +435,15 @@ class TranscriptControl(UIControl):
     def scroll_to_bottom(self) -> None:
         self.follow = True
         self.scroll_offset = 0
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
+        if mouse_event.event_type is MouseEventType.SCROLL_UP:
+            self.scroll_up(3)
+            return None
+        if mouse_event.event_type is MouseEventType.SCROLL_DOWN:
+            self.scroll_down(3)
+            return None
+        return NotImplemented
 
 
 @dataclass
@@ -812,7 +825,7 @@ class FullScreenTUI:
             key_bindings=self._build_key_bindings(),
             style=TUI_STYLE,
             full_screen=True,
-            mouse_support=False,
+            mouse_support=True,
         )
 
     def _build_key_bindings(self) -> KeyBindings:
@@ -849,6 +862,16 @@ class FullScreenTUI:
         @kb.add("pagedown")
         def _scroll_down(_event: KeyPressEvent) -> None:
             self.transcript_control.scroll_down(10)
+            self._refresh()
+
+        @kb.add(Keys.ScrollUp)
+        def _wheel_up(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_up(3)
+            self._refresh()
+
+        @kb.add(Keys.ScrollDown)
+        def _wheel_down(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_down(3)
             self._refresh()
 
         @kb.add("c-home")

@@ -7,10 +7,12 @@ from typing import Any, cast
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Dimension
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceRef
@@ -174,6 +176,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     )
     tui = FullScreenTUI(settings, history=InMemoryHistory())
     assert tui.app.full_screen is True
+    assert tui.app.mouse_support() is True
     assert tui.header_rule_window.char == "─"
     tui._busy = True
     header_text = "".join(part[1] for part in tui._header_fragments())
@@ -333,3 +336,33 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     assert "[y/Enter] allow once" in protected_hint
     assert "[s]" not in protected_hint
     assert "[t]" not in protected_hint
+
+
+def test_transcript_mouse_wheel_scrolls_and_follows_bottom() -> None:
+    transcript = TranscriptState()
+    for index in range(8):
+        transcript.add_assistant_delta(f"line {index}\n")
+    control = TranscriptControl(transcript)
+    control.create_content(width=40, height=3)
+    assert control.follow is True
+
+    scroll_up = MouseEvent(
+        position=Point(x=0, y=0),
+        event_type=MouseEventType.SCROLL_UP,
+        button=MouseButton.NONE,
+        modifiers=frozenset(),
+    )
+    control.mouse_handler(scroll_up)
+    assert control.follow is False
+    assert control.scroll_offset > 0
+
+    scroll_down = MouseEvent(
+        position=Point(x=0, y=0),
+        event_type=MouseEventType.SCROLL_DOWN,
+        button=MouseButton.NONE,
+        modifiers=frozenset(),
+    )
+    for _ in range(10):
+        control.mouse_handler(scroll_down)
+    assert control.follow is True
+    assert control.scroll_offset == 0
