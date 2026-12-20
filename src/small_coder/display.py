@@ -1,9 +1,10 @@
-"""Flicker-free terminal streaming display for thinking, text, and tool calls."""
+"""Flicker-free terminal streaming display, unified diffs, and transcript history."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable
-from dataclasses import dataclass
+import re
+from collections.abc import AsyncIterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic_ai import AgentStreamEvent, RunContext
@@ -21,15 +22,126 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 from pydantic_ai.usage import RunUsage
-from rich.console import Console
+from pydantic_ai_harness.file_system import (
+    FileChangeRequestedEvent,
+    FileEditedEvent,
+    FileWrittenEvent,
+)
+from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
+from rich.console import Console, Group
 from rich.live import Live
 from rich.markup import escape
+from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
+from small_coder.permissions import ApprovalPromptInfo
+
+_MAX_HISTORY_RECORDS = 30
+_EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutputRecord:
+    """Captured output from one tool or command execution for expansion via Ctrl+O / /expand."""
+
+    tool_name: str
+    title: str
+    content: str
+    exit_code: int | None = None
+    line_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class DiffRecord:
+    """Captured unified diff from a file write or edit."""
+
+    path: str
+    diff: str
+    truncated: bool = False
+
+
+@dataclass
+class TurnTranscriptState:
+    """Rolling session transcript of tool outputs and diffs for `/expand`, `/diffs`, and Ctrl+O."""
+
+    tool_outputs: list[ToolOutputRecord] = field(default_factory=list)
+    diffs: list[DiffRecord] = field(default_factory=list)
+    last_thinking: str = ""
+    active_tool: str | None = None
+
+    def record_diff(self, path: str, diff: str, *, truncated: bool = False) -> None:
+        if not diff.strip():
+            return
+        self.diffs.append(DiffRecord(path=path, diff=diff, truncated=truncated))
+        if len(self.diffs) > _MAX_HISTORY_RECORDS:
+            del self.diffs[:-_MAX_HISTORY_RECORDS]
+
+    def record_tool_output(
+        self,
+        tool_name: str,
+        title: str,
+        content: str,
+        *,
+        exit_code: int | None = None,
+    ) -> ToolOutputRecord:
+        lines = len(content.splitlines()) if content else 0
+        record = ToolOutputRecord(
+            tool_name=tool_name,
+            title=title,
+            content=content,
+            exit_code=exit_code,
+            line_count=lines,
+        )
+        self.tool_outputs.append(record)
+        if len(self.tool_outputs) > _MAX_HISTORY_RECORDS:
+            del self.tool_outputs[:-_MAX_HISTORY_RECORDS]
+        return record
+
+    def latest_output(self) -> ToolOutputRecord | None:
+        return self.tool_outputs[-1] if self.tool_outputs else None
+
+    def clear(self) -> None:
+        self.tool_outputs.clear()
+        self.diffs.clear()
+        self.last_thinking = ""
+        self.active_tool = None
+
+
+@dataclass
+class DisplayController:
+    """Coordinate pausing transient stream spinners before interactive prompts."""
+
+    current: StreamDisplay | None = None
+
+    def pause_for_prompt(self) -> None:
+        if self.current is not None:
+            self.current.pause_for_prompt()
+
 
 def format_tool_args(part: ToolCallPart) -> str:
-    """Format tool call arguments as a single bounded line."""
+    """Format tool call arguments as a single bounded summary."""
+    try:
+        args = part.args_as_dict()
+    except (ValueError, TypeError):
+        args = {}
+
+    if part.tool_name == "read_file" and isinstance(path := args.get("path"), str):
+        offset = args.get("offset")
+        limit = args.get("limit")
+        if isinstance(offset, int) and isinstance(limit, int):
+            return f"{path} ({offset}..{offset + limit - 1})"
+        if isinstance(offset, int):
+            return f"{path} ({offset}..)"
+        return path
+
+    if part.tool_name in ("edit_file", "write_file") and isinstance(path := args.get("path"), str):
+        return path
+
+    if part.tool_name == "run_command" and isinstance(cmd := args.get("command"), str):
+        compact_cmd = " ".join(cmd.split())
+        return compact_cmd if len(compact_cmd) <= 84 else f"{compact_cmd[:81]}..."
+
     raw = part.args if isinstance(part.args, str) else part.args_as_json_str()
     compact = " ".join(raw.split())
     return compact if len(compact) <= 90 else f"{compact[:87]}..."
@@ -49,6 +161,94 @@ def format_usage_summary(usage: RunUsage, elapsed_s: float) -> str:
     return " · ".join(parts)
 
 
+def _diff_renderables(diff_text: str, *, max_lines: int = 40) -> list[Text]:
+    lines = diff_text.splitlines()
+    shown = lines[:max_lines]
+    items: list[Text] = []
+    for line in shown:
+        if line.startswith(("+++ ", "--- ")):
+            style = "bold"
+        elif line.startswith("@@ "):
+            style = "cyan"
+        elif line.startswith("+"):
+            style = "green"
+        elif line.startswith("-"):
+            style = "red"
+        else:
+            style = "dim"
+        items.append(Text(line, style=style, overflow="fold"))
+    if len(lines) > max_lines:
+        items.append(Text(f"... (+{len(lines) - max_lines} more lines)", style="dim italic"))
+    return items
+
+
+def render_unified_diff(diff_text: str, console: Console, *, max_lines: int = 40) -> None:
+    """Render a syntax-colored unified diff bounded to `max_lines`."""
+    if not diff_text.strip():
+        return
+    for line in _diff_renderables(diff_text, max_lines=max_lines):
+        console.print(line)
+
+
+def render_approval_card(request: ApprovalPromptInfo, console: Console) -> None:
+    """Render a clean Rich approval panel with diff preview when available."""
+    items: list[Any] = [Text(request.reason, style="bold")]
+    items.append(Text(request.subject, style="cyan", overflow="fold"))
+    if request.person_only:
+        items.append(
+            Text(
+                "PERSON ONLY: protected path/rule — session grants are disabled.",
+                style="bold red",
+            )
+        )
+    if request.diff_preview:
+        items.append(Text(""))
+        items.extend(_diff_renderables(request.diff_preview, max_lines=30))
+
+    badge = "PERSON ONLY" if request.person_only else request.action
+    border = "red" if request.person_only else "yellow"
+    console.print()
+    console.print(
+        Panel(
+            Group(*items),
+            title=f"Permission Required · {request.call.tool_name} ({badge})",
+            border_style=border,
+        )
+    )
+
+
+def render_expanded_output(record: ToolOutputRecord, console: Console) -> None:
+    """Render the full captured tool/command output inside a Rich panel."""
+    subtitle = f"exit {record.exit_code}" if record.exit_code is not None else None
+    header = record.title if not subtitle else f"{record.title} ({subtitle})"
+    content = record.content.rstrip("\n") or "(empty output)"
+    console.print(
+        Panel(
+            Text(content, overflow="fold"),
+            title=escape(header),
+            border_style="cyan",
+        )
+    )
+
+
+def render_diffs_summary(diffs: Sequence[DiffRecord], console: Console) -> None:
+    """Render all recorded diffs from the current session."""
+    if not diffs:
+        console.print("[dim]No file diffs recorded in this session yet.[/dim]")
+        return
+    for record in diffs:
+        console.print(f"\n[bold cyan]{escape(record.path)}[/bold cyan]")
+        render_unified_diff(record.diff, console, max_lines=60)
+
+
+def _extract_exit_code(tool_name: str, outcome: str, content: str) -> int | None:
+    if tool_name != "run_command":
+        return None
+    if (match := _EXIT_CODE_RE.search(content)) is not None:
+        return int(match.group(1))
+    return 0 if outcome == "success" else 1
+
+
 @dataclass
 class StreamDisplay:
     """Flicker-free stream display using a 1-line transient spinner for thinking
@@ -56,15 +256,22 @@ class StreamDisplay:
     """
 
     console: Console
+    transcript: TurnTranscriptState | None = None
     _thinking_chars: int = 0
     _thinking_tail: str = ""
     _thinking_live: Live | None = None
     _announced_plain_thinking: bool = False
     _saw_text: bool = False
     _ended_with_newline: bool = True
+    _call_titles: dict[str, str] = field(default_factory=dict)
+    _pending_write_diffs: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    _command_buffers: dict[str, list[str]] = field(default_factory=dict)
+    _reported_commands: set[str] = field(default_factory=set)
 
     def on_thinking(self, delta: str) -> None:
         self._thinking_chars += len(delta)
+        if self.transcript is not None:
+            self.transcript.last_thinking = (self.transcript.last_thinking + delta)[-400:]
         if not self.console.is_terminal:
             if not self._announced_plain_thinking:
                 self._announced_plain_thinking = True
@@ -108,6 +315,11 @@ class StreamDisplay:
             self._ended_with_newline = True
         self._saw_text = False
 
+    def pause_for_prompt(self) -> None:
+        """Stop transient thinking spinners cleanly before printing an interactive prompt."""
+        self._stop_thinking(announce=True)
+        self._ensure_newline()
+
     def on_text(self, delta: str) -> None:
         self._stop_thinking(announce=True)
         self._saw_text = True
@@ -123,7 +335,12 @@ class StreamDisplay:
     def on_tool_call(self, part: ToolCallPart) -> None:
         self._stop_thinking(announce=True)
         self._ensure_newline()
-        args_text = escape(format_tool_args(part))
+        summary = format_tool_args(part)
+        title = f"{part.tool_name} {summary}".strip()
+        self._call_titles[part.tool_call_id] = title
+        if self.transcript is not None:
+            self.transcript.active_tool = title
+        args_text = escape(summary)
         if self.console.is_terminal:
             self.console.print(
                 f"[bold yellow]▶ {part.tool_name}[/bold yellow] [dim]{args_text}[/dim]"
@@ -131,49 +348,166 @@ class StreamDisplay:
         else:
             self.console.print(f"[yellow]> {part.tool_name}[/yellow] [dim]{args_text}[/dim]")
 
+    def on_file_change_requested(self, event: FileChangeRequestedEvent) -> None:
+        if event.operation == "write" and event.diff and event.tool_call_id:
+            self._pending_write_diffs[event.tool_call_id] = (
+                event.path,
+                event.diff,
+                event.truncated,
+            )
+
+    def on_file_edited(self, event: FileEditedEvent) -> None:
+        self._stop_thinking(announce=True)
+        self._ensure_newline()
+        if event.tool_call_id:
+            self._pending_write_diffs.pop(event.tool_call_id, None)
+        if self.transcript is not None:
+            self.transcript.record_diff(event.path, event.diff, truncated=event.truncated)
+        render_unified_diff(event.diff, self.console)
+
+    def on_file_written(self, event: FileWrittenEvent) -> None:
+        if isinstance(event, FileEditedEvent):
+            self.on_file_edited(event)
+            return
+        if not event.tool_call_id:
+            return
+        pending = self._pending_write_diffs.pop(event.tool_call_id, None)
+        if pending is None:
+            return
+        path, diff, truncated = pending
+        self._stop_thinking(announce=True)
+        self._ensure_newline()
+        if self.transcript is not None:
+            self.transcript.record_diff(path, diff, truncated=truncated)
+        render_unified_diff(diff, self.console)
+
+    def on_command_output(self, event: CommandOutputEvent) -> None:
+        if event.tool_call_id and event.text:
+            self._command_buffers.setdefault(event.tool_call_id, []).append(event.text)
+
+    def on_command_finished(self, event: CommandFinishedEvent) -> None:
+        self._stop_thinking(announce=True)
+        self._ensure_newline()
+        call_id = event.tool_call_id or ""
+        chunks = self._command_buffers.pop(call_id, [])
+        content = "".join(chunks)
+        title = self._call_titles.get(call_id, "shell")
+        if self.transcript is not None and content:
+            self.transcript.record_tool_output(
+                event.tool_name or "shell",
+                title,
+                content,
+                exit_code=event.exit_code,
+            )
+            self._reported_commands.add(call_id)
+        lines = event.line_count if event.line_count is not None else len(content.splitlines())
+        code_label = "?" if event.exit_code is None else str(event.exit_code)
+        ok = event.exit_code in (None, 0)
+        mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
+        hint = " (Ctrl+O to expand)" if content else ""
+        self.console.print(f"  {mark} [dim]exit {code_label} · {lines} lines{hint}[/dim]")
+
     def on_tool_result(self, part: ToolReturnPart) -> None:
         self._stop_thinking(announce=True)
         self._ensure_newline()
-        if self.console.is_terminal:
-            if part.outcome == "success":
-                self.console.print(f"  [green]✓[/green] [dim]{part.tool_name}[/dim]")
-            else:
-                self.console.print(f"  [red]✗[/red] [dim]{part.tool_name} ({part.outcome})[/dim]")
-        else:
-            ok = part.outcome == "success"
-            marker = "[green]ok[/green]" if ok else f"[red]{part.outcome}[/red]"
-            self.console.print(f"  {marker} [dim]{part.tool_name}[/dim]")
+        if self.transcript is not None:
+            self.transcript.active_tool = None
+
+        text = part.model_response_str(wrap_if_error=False)
+        exit_code = _extract_exit_code(part.tool_name, part.outcome, text)
+        title = self._call_titles.get(part.tool_call_id, part.tool_name)
+        already_reported = part.tool_call_id in self._reported_commands
+
+        if self.transcript is not None and text and not already_reported:
+            self.transcript.record_tool_output(
+                part.tool_name,
+                title,
+                text,
+                exit_code=exit_code,
+            )
+
+        if already_reported:
+            return
+
+        self._print_tool_result_line(part, text=text, exit_code=exit_code)
+
+    def _print_tool_result_line(
+        self, part: ToolReturnPart, *, text: str, exit_code: int | None
+    ) -> None:
+        lines = len(text.splitlines()) if text else 0
+        if part.outcome != "success":
+            mark = "[red]✗[/red]" if self.console.is_terminal else f"[red]{part.outcome}[/red]"
+            hint = " (Ctrl+O to expand)" if lines > 1 else ""
+            self.console.print(f"  {mark} [dim]{part.tool_name} ({part.outcome}){hint}[/dim]")
+            return
+
+        if exit_code is not None:
+            mark = "[green]✓[/green]" if exit_code == 0 else "[red]✗[/red]"
+            hint = " (Ctrl+O to expand)" if text else ""
+            self.console.print(f"  {mark} [dim]exit {exit_code} · {lines} lines{hint}[/dim]")
+            return
+
+        if part.tool_name == "read_file" and lines > 0:
+            mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
+            self.console.print(f"  {mark} [dim]read_file · {lines} lines (Ctrl+O to expand)[/dim]")
+            return
+
+        mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
+        self.console.print(f"  {mark} [dim]{part.tool_name}[/dim]")
 
     def finish(self) -> None:
         self._stop_thinking(announce=True)
         self._ensure_newline()
 
 
-def make_event_stream_handler(console: Console) -> Any:
+def _dispatch_stream_event(display: StreamDisplay, event: AgentStreamEvent) -> None:
+    if isinstance(event, PartStartEvent):
+        if isinstance(event.part, ThinkingPart):
+            display.on_thinking(event.part.content)
+        elif isinstance(event.part, TextPart) and event.part.content:
+            display.on_text(event.part.content)
+    elif isinstance(event, PartDeltaEvent):
+        if isinstance(event.delta, ThinkingPartDelta):
+            display.on_thinking(event.delta.content_delta or "")
+        elif isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
+            display.on_text(event.delta.content_delta)
+    elif isinstance(event, ModelResponseRejectedEvent):
+        display.on_rejected()
+    elif isinstance(event, FunctionToolCallEvent):
+        display.on_tool_call(event.part)
+    elif isinstance(event, FileChangeRequestedEvent):
+        display.on_file_change_requested(event)
+    elif isinstance(event, FileEditedEvent):
+        display.on_file_edited(event)
+    elif isinstance(event, FileWrittenEvent):
+        display.on_file_written(event)
+    elif isinstance(event, CommandOutputEvent):
+        display.on_command_output(event)
+    elif isinstance(event, CommandFinishedEvent):
+        display.on_command_finished(event)
+    elif isinstance(event, FunctionToolResultEvent):
+        display.on_tool_result(event.part)
+
+
+def make_event_stream_handler(
+    console: Console,
+    *,
+    transcript: TurnTranscriptState | None = None,
+    controller: DisplayController | None = None,
+) -> Any:
     """Build a flicker-free `event_stream_handler` for `Agent.run()`."""
 
     async def handle_events(ctx: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
         _ = ctx
-        display = StreamDisplay(console)
+        display = StreamDisplay(console, transcript=transcript)
+        if controller is not None:
+            controller.current = display
         try:
             async for event in events:
-                if isinstance(event, PartStartEvent):
-                    if isinstance(event.part, ThinkingPart):
-                        display.on_thinking(event.part.content)
-                    elif isinstance(event.part, TextPart) and event.part.content:
-                        display.on_text(event.part.content)
-                elif isinstance(event, PartDeltaEvent):
-                    if isinstance(event.delta, ThinkingPartDelta):
-                        display.on_thinking(event.delta.content_delta or "")
-                    elif isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
-                        display.on_text(event.delta.content_delta)
-                elif isinstance(event, ModelResponseRejectedEvent):
-                    display.on_rejected()
-                elif isinstance(event, FunctionToolCallEvent):
-                    display.on_tool_call(event.part)
-                elif isinstance(event, FunctionToolResultEvent):
-                    display.on_tool_result(event.part)
+                _dispatch_stream_event(display, event)
         finally:
             display.finish()
+            if controller is not None and controller.current is display:
+                controller.current = None
 
     return handle_events

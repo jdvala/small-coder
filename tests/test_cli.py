@@ -9,9 +9,21 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai.exceptions import ModelAPIError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, FunctionModel
 from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness.file_system import (
+    FileChangeRequestedEvent,
+    FileEditedEvent,
+    FileWrittenEvent,
+)
+from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
 from rich.console import Console
 
 from small_coder import __version__
@@ -24,7 +36,17 @@ from small_coder.cli import (
     run_repl,
     run_turn,
 )
-from small_coder.display import StreamDisplay, format_usage_summary
+from small_coder.display import (
+    DisplayController,
+    StreamDisplay,
+    TurnTranscriptState,
+    format_usage_summary,
+    render_approval_card,
+    render_diffs_summary,
+    render_expanded_output,
+    render_unified_diff,
+)
+from small_coder.permissions import ApprovalPromptInfo
 from small_coder.settings import AgentSettings, AppSettings, SandboxSettings
 
 
@@ -214,3 +236,121 @@ async def test_run_repl_headless_multiturn_and_error_recovery(tmp_path: Path) ->
 def test_main_missing_config_returns_nonzero(tmp_path: Path) -> None:
     missing = tmp_path / "missing.toml"
     assert main(["--config", str(missing), "hi"]) == 1
+
+
+def test_render_unified_diff_bounds_lines_and_handles_brackets() -> None:
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, width=100, no_color=True)
+    diff = "\n".join(
+        [
+            "--- a/app.py",
+            "+++ b/app.py",
+            "@@ -1,2 +1,2 @@",
+            "-items[0] = 'old'",
+            "+items[0] = 'new'",
+            "+extra_1",
+            "+extra_2",
+        ]
+    )
+    render_unified_diff(diff, console, max_lines=5)
+    out = buf.getvalue()
+    assert "--- a/app.py" in out
+    assert "+items[0] = 'new'" in out
+    assert "(+2 more lines)" in out
+
+
+def test_render_approval_card_shows_person_only_and_diff() -> None:
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=False, width=100, no_color=True)
+    info = ApprovalPromptInfo(
+        call=ToolCallPart("write_file", {"path": ".env", "content": "KEY=1\n"}),
+        action="write",
+        subject=".env",
+        reason="Protected path",
+        person_only=True,
+        diff_preview="--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+KEY=1",
+    )
+    render_approval_card(info, console)
+    out = buf.getvalue()
+    assert "PERSON ONLY" in out
+    assert "Protected path" in out
+    assert "+KEY=1" in out
+
+
+def test_stream_display_captures_diffs_commands_and_tool_outputs() -> None:
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=True, width=100, no_color=True)
+    transcript = TurnTranscriptState()
+    display = StreamDisplay(console, transcript=transcript)
+    controller = DisplayController(current=display)
+
+    display.on_thinking("planning")
+    controller.pause_for_prompt()
+    assert "Thought (8 chars)" in buf.getvalue()
+
+    display.on_tool_call(ToolCallPart("edit_file", {"path": "foo.py"}, tool_call_id="e1"))
+    display.on_file_edited(
+        FileEditedEvent(
+            tool_call_id="e1",
+            path="foo.py",
+            root_dir="/tmp",
+            content_hash="abc",
+            diff="--- a/foo.py\n+++ b/foo.py\n@@ -1 +1 @@\n-old\n+new",
+            truncated=False,
+        )
+    )
+    display.on_tool_result(ToolReturnPart("edit_file", "Edited foo.py.", tool_call_id="e1"))
+
+    display.on_tool_call(ToolCallPart("write_file", {"path": "bar.py"}, tool_call_id="w1"))
+    display.on_file_change_requested(
+        FileChangeRequestedEvent(
+            tool_call_id="w1",
+            path="bar.py",
+            root_dir="/tmp",
+            operation="write",
+            diff="--- /dev/null\n+++ b/bar.py\n@@ -0,0 +1 @@\n+print(1)",
+            truncated=False,
+        )
+    )
+    display.on_file_written(
+        FileWrittenEvent(tool_call_id="w1", path="bar.py", root_dir="/tmp", content_hash="def")
+    )
+    display.on_tool_result(
+        ToolReturnPart("write_file", "Wrote 8 chars to bar.py.", tool_call_id="w1")
+    )
+
+    display.on_tool_call(ToolCallPart("run_command", {"command": "pytest -q"}, tool_call_id="r1"))
+    display.on_tool_result(ToolReturnPart("run_command", "[stdout]\n2 passed\n", tool_call_id="r1"))
+
+    display.on_tool_call(ToolCallPart("shell", {"command": "ls"}, tool_call_id="s1"))
+    display.on_command_output(CommandOutputEvent(tool_call_id="s1", text="a.py\nb.py\n"))
+    display.on_command_finished(
+        CommandFinishedEvent(
+            tool_call_id="s1",
+            pid=123,
+            output_path="/tmp/out",
+            status_path="/tmp/status",
+            exit_code=0,
+            truncated=False,
+            line_count=2,
+        )
+    )
+    display.on_tool_result(ToolReturnPart("shell", "a.py\nb.py\n", tool_call_id="s1"))
+    display.finish()
+
+    out = buf.getvalue()
+    assert "+new" in out
+    assert "+print(1)" in out
+    assert "exit 0 · 2 lines (Ctrl+O to expand)" in out
+    assert len(transcript.diffs) == 2
+    latest = transcript.latest_output()
+    assert latest is not None
+    assert "a.py" in latest.content
+
+    expand_buf = StringIO()
+    expand_console = Console(file=expand_buf, force_terminal=False, width=100, no_color=True)
+    render_expanded_output(latest, expand_console)
+    render_diffs_summary(transcript.diffs, expand_console)
+    expanded = expand_buf.getvalue()
+    assert "b.py" in expanded
+    assert "bar.py" in expanded
