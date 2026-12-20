@@ -52,18 +52,18 @@ Matching pi is not mainly about prettier colors. It is a different **terminal ow
 
 ## Current State of `small-coder`
 
-Status as of the `feat/terminal-ui` branch after `feat/tui-theme`, `feat/tui-transcript`, `feat/tui-fullscreen`, `feat/tui-visual-polish`, and `feat/tui-editor-completion`:
+Status as of the `feat/terminal-ui` branch after the full-screen layout, theme refresh, markdown rendering, compact approvals, header activity spinner, and mouse scrolling updates:
 
 | Area | Current behavior | Remaining gap vs pi |
 |---|---|---|
-| `tui.py` | Full-screen `prompt_toolkit.Application` wired into `cli.py` for TTY sessions; header, scrollable transcript, inline approval panel, editor, footer; headless/non-TTY path preserved | No `/sandbox` lifecycle commands in the full-screen slash handler, no mouse support, no overlays beyond inline approvals |
-| Rendering | Structured `TranscriptState` entries (`user`, `assistant`, `thinking`, tool call/result, diff, notice, meta) rendered by `TranscriptControl` with wrapping and caches | Assistant text is plain streaming text, not markdown with fenced code blocks |
+| `tui.py` | Full-screen `prompt_toolkit.Application` wired into `cli.py` for TTY sessions; minimal header with working spinner/separator, scrollable transcript with mouse-wheel support, compact bottom approval panel, three-line rule-framed editor, two-line footer; headless/non-TTY path preserved | No `/sandbox` lifecycle commands in the full-screen slash handler, no overlays beyond inline approvals |
+| Rendering | Structured `TranscriptState` entries (`user`, `assistant`, `thinking`, tool call/result, diff, notice, meta) rendered by `TranscriptControl` with wrapping and caches; assistant answers render common markdown blocks and inline styles | Markdown coverage is intentionally lightweight (no tables or nested block structures) |
 | `Ctrl+O` | Toggles inline expansion of tool output and diffs; `/expand` and `/diffs` use the same state | Expansion is global rather than per-entry selection |
 | Editor | Slash-command palette with descriptions and `/permissions` subcommand completion; fuzzy `@` file references via `PromptCompleter`/`FileReferenceCompleter`; `Ctrl+J` newline | File walker skips hidden/cache directories but does not parse `.gitignore`; no `!` shell mode, external editor (`Ctrl+G`), or interactive pickers |
 | Turn input | `Enter` queues input while a turn runs; `Esc` cancels the turn (via `CancellationToken` and task cancellation) and restores queued text to the editor; `Ctrl+C`/`Ctrl+D` exit semantics | No `Alt+Enter` follow-up distinction or `Alt+Up` queue recall; steering does not inject into an in-flight model request |
-| Header/footer | Fixed header has version and key hints; footer shows cwd, model, permissions, sandbox label/container ID, context %, token totals, busy and scrolled indicators | No cache/cost metrics, context bar, loaded `AGENTS.md`/capability summary, or `/hotkeys` overlay |
+| Header/footer | Minimal fixed header with brand/version, right-aligned animated working spinner, and separator rule; footer line 1 shows cwd, model, permissions, sandbox label/container ID, context %, session token totals, and scrolled indicator; footer line 2 shows last-turn usage or shortcuts | No cache/cost metrics, context bar, loaded `AGENTS.md`/capability summary, or `/hotkeys` overlay |
 | Slash commands | `/help`, `/tools`, `/settings`, `/usage`, `/permissions <strict|read-only|auto|full>`, `/diffs`, `/expand`, `/clear`, `/exit` | No `/model`, `/sandbox`, `/sessions`, `/tree`, `/fork`, or `/export`; text output only, not pickers |
-| Approvals | Inline single-key panel (`y`/Enter once, `s` target, `t` tool, `n`/Esc deny, `d` deny+reason) with diff preview and `PERSON ONLY` guard | No mouse or scrollable approval detail view beyond bounded preview |
+| Approvals | Compact bottom-anchored single-key panel (`y`/Enter once, `s` target, `t` tool, `n`/Esc deny, `d` deny+reason) with bounded diff preview and `PERSON ONLY` guard | No mouse or scrollable approval detail view beyond bounded preview |
 | Sessions | In-memory message history and editor history file; `/clear` resets conversation | No persisted/named sessions, branching/tree navigation, or export |
 | Thinking | Collapsible thinking blocks toggled with `Ctrl+T`; adaptive reasoning still controls model behavior | No `Shift+Tab` thinking-level cycling or persistent spinner-free status detail beyond editor title |
 | Theming | Centralized flat `TuiPalette` + `build_tui_style` in `tui_theme.py` with custom palette support | Dark palette only; no selectable themes or Rich theme parity for headless output |
