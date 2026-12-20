@@ -114,5 +114,12 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "completion-menu.completion.current": f"bg:{palette.selection_bg} {palette.bright} bold",
         "completion-menu.meta.completion": f"bg:{palette.bar_bg} {palette.accent}",
         "completion-menu.meta.completion.current": f"bg:{palette.selection_bg} {palette.ok}",
+        "safeguards": f"bg:{palette.assistant_bg} {palette.text}",
+        "safeguards.title": f"bg:{palette.assistant_bg} {palette.info} bold",
+        "safeguards.section": f"bg:{palette.assistant_bg} {palette.accent} bold",
+        "safeguards.key": f"bg:{palette.assistant_bg} {palette.bright} bold",
+        "safeguards.body": f"bg:{palette.assistant_bg} {palette.text}",
+        "safeguards.dim": f"bg:{palette.assistant_bg} {palette.muted}",
+        "safeguards.footer": f"bg:{palette.bar_bg} {palette.muted}",
     }
     return Style.from_dict(rules)

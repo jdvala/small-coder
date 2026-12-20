@@ -113,7 +113,8 @@ _HELP_TEXT = (
     "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
 )
 _SHORTCUTS_TEXT = (
-    "Enter send · Ctrl+J newline · / commands · Esc stop · Ctrl+O output · Ctrl+T thinking"
+    "Enter send · Ctrl+J newline · / commands · Esc stop · "
+    "Ctrl+O output · Ctrl+T thinking · Ctrl+P safeguards"
 )
 
 
@@ -572,6 +573,141 @@ class TranscriptControl(UIControl):
         return NotImplemented
 
 
+def _safeguards_lines(settings: AppSettings) -> list[StyledLine]:
+    """Build structured lines explaining how small-coder tames 20B-30B models."""
+    agent = settings.agent
+    harness = settings.harness
+    retries = "3" if harness.detect_loops else "1"
+    rows: list[tuple[str, str]] = [
+        ("safeguards.title", " ▎ ✦ How small-coder tames smaller (20B–30B) models"),
+        (
+            "safeguards.dim",
+            f" ▎   model={agent.model} · temp={agent.temperature} · "
+            f"max_thinking_chars={agent.max_thinking_chars} · retries={retries}",
+        ),
+        ("safeguards.dim", ""),
+        ("safeguards.section", " ▎ 1. Strict 4-Tool Surface"),
+        (
+            "safeguards.body",
+            " ▎   Exposes only read_file, write_file, edit_file, and run_command so smaller "
+            "models do not hallucinate or pick between overlapping tools.",
+        ),
+        ("safeguards.dim", ""),
+        ("safeguards.section", " ▎ 2. Anti-Overthinking & Loop Recovery"),
+        (
+            "safeguards.body",
+            " ▎   • AdaptiveReasoning disables thinking (think: false on Ollama / "
+            "enable_thinking: false on OpenAI-compatible) on routine tool-result steps.",
+        ),
+        (
+            "safeguards.body",
+            " ▎   • ThinkingBudgetDetector watches both thinking and <think> text streams, "
+            f"interrupts past {agent.max_thinking_chars} chars, and forces "
+            "thinking=False on retry.",
+        ),
+        (
+            "safeguards.body",
+            " ▎   • DetectLoops catches repeated tool calls, identical results, alternating "
+            "calls, and repeated response text.",
+        ),
+        ("safeguards.dim", ""),
+        ("safeguards.section", " ▎ 3. Schema & Argument Repair"),
+        (
+            "safeguards.body",
+            " ▎   • SetToolStrict keeps strict=False on local APIs that reject strict "
+            "JSON schemas.",
+        ),
+        (
+            "safeguards.body",
+            " ▎   • RepairToolArguments repairs malformed tool JSON and ReportToolErrors / "
+            "ExhaustedRetryRecovery keep turns recovering instead of crashing.",
+        ),
+        ("safeguards.dim", ""),
+        ("safeguards.section", " ▎ 4. Bounded Context, Outputs & Wrap-Up"),
+        (
+            "safeguards.body",
+            f" ▎   • BoundToolOutputs spills or truncates outputs over "
+            f"{harness.max_command_output_chars} chars without adding extra tools.",
+        ),
+        (
+            "safeguards.body",
+            f" ▎   • Compaction ({harness.compaction_strategy}) triggers at "
+            f"{int(harness.compact_at_fraction * 100)}% context, and WrapUpAtLimits forces a "
+            f"clean final answer at {harness.request_limit} requests.",
+        ),
+        ("safeguards.dim", ""),
+        ("safeguards.section", " ▎ 5. Sequential Approvals & Sandboxing"),
+        (
+            "safeguards.body",
+            " ▎   • Disables parallel_tool_calls in interactive permission modes so tool calls "
+            "and approvals run one by one sequentially.",
+        ),
+    ]
+    return [[("class:" + style, text)] if text else [] for style, text in rows]
+
+
+class SafeguardsControl(UIControl):
+    """Scrollable viewport displaying small-model safeguards and active config."""
+
+    def __init__(self, settings_getter: Callable[[], AppSettings]) -> None:
+        self._settings_getter = settings_getter
+        self.scroll_offset = 0
+        self._wrapped: list[StyledLine] = []
+        self._cache_width = 0
+        self._last_height = 10
+        self._dirty = True
+
+    def invalidate(self) -> None:
+        self._dirty = True
+
+    def reset_scroll(self) -> None:
+        self.scroll_offset = 0
+        self._dirty = True
+
+    def _lines_for_width(self, width: int) -> list[StyledLine]:
+        if self._dirty or width != self._cache_width:
+            raw = _safeguards_lines(self._settings_getter())
+            self._wrapped = wrap_styled_lines(raw, max(1, width))
+            self._cache_width = width
+            self._dirty = False
+        return self._wrapped
+
+    def scroll_up(self, lines: int = 1) -> None:
+        self.scroll_offset = max(0, self.scroll_offset - lines)
+
+    def scroll_down(self, lines: int = 1) -> None:
+        max_offset = max(0, len(self._wrapped) - self._last_height)
+        self.scroll_offset = min(max_offset, self.scroll_offset + lines)
+
+    def create_content(self, width: int, height: int) -> UIContent:
+        self._last_height = max(1, height)
+        wrapped = self._lines_for_width(width)
+        max_offset = max(0, len(wrapped) - height)
+        self.scroll_offset = min(self.scroll_offset, max_offset)
+        start = self.scroll_offset
+
+        def get_line(index: int) -> StyleAndTextTuples:
+            target = start + index
+            if 0 <= target < len(wrapped):
+                return cast(StyleAndTextTuples, wrapped[target])
+            return []
+
+        return UIContent(
+            get_line=get_line,
+            line_count=min(height, max(0, len(wrapped) - start)),
+            show_cursor=False,
+        )
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
+        if mouse_event.event_type is MouseEventType.SCROLL_UP:
+            self.scroll_up(3)
+            return None
+        if mouse_event.event_type is MouseEventType.SCROLL_DOWN:
+            self.scroll_down(3)
+            return None
+        return NotImplemented
+
+
 @dataclass
 class PendingApproval:
     """In-flight permission prompt rendered inline above the editor."""
@@ -858,6 +994,7 @@ class FullScreenTUI:
         self._turn_task: asyncio.Task[None] | None = None
         self._cancel_requested = False
         self._should_exit = False
+        self._show_safeguards = False
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
         self._spinner_task: asyncio.Task[None] | None = None
@@ -870,6 +1007,7 @@ class FullScreenTUI:
             on_change=self._refresh,
             on_copy=self._copy_selection,
         )
+        self.safeguards_control = SafeguardsControl(lambda: self.settings)
         self._build_widgets()
         self.app = self._build_app()
         self._add_welcome()
@@ -931,6 +1069,24 @@ class FullScreenTUI:
             height=Dimension(weight=1),
             style="class:transcript",
         )
+        self.safeguards_window = Window(
+            self.safeguards_control,
+            height=Dimension(weight=1),
+            style="class:safeguards",
+        )
+        self.safeguards_footer = Window(
+            FormattedTextControl(
+                lambda: [
+                    _text_fragment(
+                        "safeguards.footer",
+                        " ↑/↓ · j/k · PgUp/PgDn scroll · Esc / q / Ctrl+P close ",
+                    )
+                ]
+            ),
+            height=1,
+            style="class:safeguards.footer",
+        )
+        self.safeguards_panel = HSplit([self.safeguards_window, self.safeguards_footer])
         self.editor_top_rule = Window(
             FormattedTextControl(self._editor_top_rule_fragments),
             height=1,
@@ -948,7 +1104,14 @@ class FullScreenTUI:
                 [
                     self.header_window,
                     self.header_rule_window,
-                    self.transcript_window,
+                    ConditionalContainer(
+                        content=self.transcript_window,
+                        filter=Condition(lambda: not self._show_safeguards),
+                    ),
+                    ConditionalContainer(
+                        content=self.safeguards_panel,
+                        filter=Condition(lambda: self._show_safeguards),
+                    ),
                     ConditionalContainer(
                         content=self.approval_panel,
                         filter=Condition(lambda: self._pending_approval is not None),
@@ -1045,9 +1208,9 @@ class FullScreenTUI:
             "/permissions",
         )
         line2_options = (
-            "Enter send · ^J newline · Esc stop · ^O output · ^T thinking",
-            "Enter send · ^J nl · Esc stop · ^O out · ^T think",
-            "Enter send · Esc stop · ^O/^T toggle",
+            "Enter send · ^J newline · Esc stop · ^O output · ^T thinking · ^P safeguards",
+            "Enter send · ^J nl · Esc stop · ^O out · ^T think · ^P info",
+            "Enter send · Esc stop · ^O/^T/^P",
             "Enter send · Esc stop",
         )
         return (
@@ -1156,8 +1319,9 @@ class FullScreenTUI:
         approval_active = Condition(
             lambda: self._pending_approval is not None and not self._deny_reason_mode
         )
-        editor_focus = has_focus(self.editor.buffer) & ~approval_active
-        approval_focus = approval_active
+        safeguards_active = Condition(lambda: self._show_safeguards)
+        editor_focus = has_focus(self.editor.buffer) & ~approval_active & ~safeguards_active
+        approval_focus = approval_active & ~safeguards_active
 
         @kb.add("enter", filter=editor_focus)
         def _submit(event: KeyPressEvent) -> None:
@@ -1175,6 +1339,47 @@ class FullScreenTUI:
         @kb.add("c-t")
         def _toggle_thinking(_event: KeyPressEvent) -> None:
             self.transcript.toggle_thinking()
+            self._refresh()
+
+        @kb.add("c-p")
+        def _toggle_safeguards(_event: KeyPressEvent) -> None:
+            self.toggle_safeguards()
+
+        @kb.add("up", filter=safeguards_active)
+        @kb.add("k", filter=safeguards_active)
+        def _safeguards_up(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_up(1)
+            self._refresh()
+
+        @kb.add("down", filter=safeguards_active)
+        @kb.add("j", filter=safeguards_active)
+        def _safeguards_down(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_down(1)
+            self._refresh()
+
+        @kb.add("pageup", filter=safeguards_active)
+        def _safeguards_page_up(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_up(8)
+            self._refresh()
+
+        @kb.add("pagedown", filter=safeguards_active)
+        def _safeguards_page_down(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_down(8)
+            self._refresh()
+
+        @kb.add(Keys.ScrollUp, filter=safeguards_active)
+        def _safeguards_wheel_up(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_up(3)
+            self._refresh()
+
+        @kb.add(Keys.ScrollDown, filter=safeguards_active)
+        def _safeguards_wheel_down(_event: KeyPressEvent) -> None:
+            self.safeguards_control.scroll_down(3)
+            self._refresh()
+
+        @kb.add("q", filter=safeguards_active)
+        def _close_safeguards(_event: KeyPressEvent) -> None:
+            self._show_safeguards = False
             self._refresh()
 
         @kb.add("pageup")
@@ -1212,6 +1417,10 @@ class FullScreenTUI:
 
         @kb.add("escape")
         def _escape(_event: KeyPressEvent) -> None:
+            if self._show_safeguards:
+                self._show_safeguards = False
+                self._refresh()
+                return
             if self._pending_approval is not None:
                 if self._deny_reason_mode:
                     self._deny_reason_mode = False
@@ -1279,8 +1488,17 @@ class FullScreenTUI:
             return
         self.app.exit()
 
+    def toggle_safeguards(self) -> bool:
+        """Toggle the Ctrl+P small-model safeguards view."""
+        self._show_safeguards = not self._show_safeguards
+        if self._show_safeguards:
+            self.safeguards_control.reset_scroll()
+        self._refresh()
+        return self._show_safeguards
+
     def _refresh(self) -> None:
         self.transcript_control.invalidate()
+        self.safeguards_control.invalidate()
         with contextlib.suppress(Exception):
             self.app.invalidate()
 
