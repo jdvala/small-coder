@@ -1,0 +1,233 @@
+"""Tests for permissions, workspace selection, and the 4-tool coding agent."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic_ai import FunctionToolset
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai_harness.permissions import PermissionDecision, PermissionRequest
+
+from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.plugins import PluginError
+from small_coder.settings import (
+    AgentSettings,
+    AppSettings,
+    HarnessSettings,
+    PermissionsSettings,
+    PluginSettings,
+    SandboxSettings,
+)
+
+
+@dataclass
+class ExtraToolPlugin(AbstractCapability[Any]):
+    """Test plugin that registers an extra 5th tool."""
+
+    def get_toolset(self) -> FunctionToolset[Any]:
+        toolset: FunctionToolset[Any] = FunctionToolset()
+
+        @toolset.tool_plain
+        def extra_ping() -> str:
+            return "pong"
+
+        return toolset
+
+
+def _as_function_model(
+    fn: Callable[[list[ModelMessage], AgentInfo], ModelResponse],
+) -> FunctionModel:
+    async def stream_fn(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        response = fn(messages, info)
+        for index, part in enumerate(response.parts):
+            if isinstance(part, TextPart):
+                yield part.content
+            elif isinstance(part, ToolCallPart):
+                raw_args = part.args if isinstance(part.args, str) else part.args_as_json_str()
+                yield {
+                    index: DeltaToolCall(
+                        name=part.tool_name,
+                        json_args=raw_args,
+                    )
+                }
+
+    return FunctionModel(fn, stream_function=stream_fn)
+
+
+def test_agent_exposes_strictly_four_tools(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    agent = build_agent(settings)
+    model = TestModel(call_tools=[])
+    with agent.override(model=model):
+        result = agent.run_sync("List what you can do.")
+    assert result.output == "success (no tool calls)"
+    assert model.last_model_request_parameters is not None
+    tool_names = {td.name for td in model.last_model_request_parameters.function_tools}
+    assert tool_names == CORE_TOOL_NAMES
+    assert len(tool_names) == 4
+
+
+def test_extra_tool_plugin_blocked_unless_opted_in(tmp_path: Path) -> None:
+    blocked_settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        plugins=PluginSettings(
+            capabilities=[f"{__name__}:ExtraToolPlugin"],
+            allow_extra_tools=False,
+        ),
+    )
+    blocked_agent = build_agent(blocked_settings)
+    with (
+        blocked_agent.override(model=TestModel(call_tools=[])),
+        pytest.raises(PluginError, match="allow_extra_tools"),
+    ):
+        blocked_agent.run_sync("hello")
+
+    allowed_settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        plugins=PluginSettings(
+            capabilities=[f"{__name__}:ExtraToolPlugin"],
+            allow_extra_tools=True,
+        ),
+    )
+    allowed_agent = build_agent(allowed_settings)
+    model = TestModel(call_tools=[])
+    with allowed_agent.override(model=model):
+        allowed_agent.run_sync("hello")
+    assert model.last_model_request_parameters is not None
+    names = {td.name for td in model.last_model_request_parameters.function_tools}
+    assert "extra_ping" in names
+
+
+def test_permissions_deny_and_allow_write_file(tmp_path: Path) -> None:
+    seen_requests: list[PermissionRequest] = []
+    decision_to_return = False
+
+    async def fake_approver(req: PermissionRequest) -> PermissionDecision:
+        seen_requests.append(req)
+        return PermissionDecision(
+            approved=decision_to_return,
+            reason="" if decision_to_return else "Not allowed in test",
+        )
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(mode="read-only"),
+    )
+    agent = build_agent(settings, approver=fake_approver)
+
+    def make_model(should_finish_text: str) -> FunctionModel:
+        step = 0
+
+        def fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            nonlocal step
+            step += 1
+            if step == 1:
+                return ModelResponse(
+                    parts=[ToolCallPart("write_file", {"path": "note.txt", "content": "hi"})]
+                )
+            return ModelResponse(parts=[TextPart(should_finish_text)])
+
+        return _as_function_model(fn)
+
+    with agent.override(model=make_model("denied")):
+        res = agent.run_sync("Write note.txt")
+    assert res.output == "denied"
+    assert len(seen_requests) == 1
+    assert not (tmp_path / "note.txt").exists()
+
+    decision_to_return = True
+    with agent.override(model=make_model("written")):
+        res2 = agent.run_sync("Write note.txt")
+    assert res2.output == "written"
+    assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "hi"
+
+
+def test_malformed_json_repaired_and_verified(tmp_path: Path) -> None:
+    target = tmp_path / "calc.py"
+    target.write_text("def add(a: int, b: int) -> int:\n    return a - b\n", encoding="utf-8")
+    test_file = tmp_path / "test_calc.py"
+    test_file.write_text(
+        "from calc import add\n\ndef test_add() -> None:\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(mode="full"),
+        harness=HarnessSettings(require_verification=True),
+    )
+    agent = build_agent(settings)
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            malformed_args = (
+                '{"path": "calc.py", "old_text": "return a - b", "new_text": "return a + b",}'
+            )
+            return ModelResponse(parts=[ToolCallPart("edit_file", malformed_args)])
+        if step == 2:
+            # First attempt to finish without running tests triggers RequireVerification
+            return ModelResponse(parts=[TextPart("done early")])
+        if step == 3:
+            return ModelResponse(parts=[ToolCallPart("run_command", {"command": "pytest -q"})])
+        return ModelResponse(parts=[TextPart("fixed and verified")])
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = agent.run_sync(
+            "Fix add in calc.py", usage_limits=build_usage_limits(settings.harness)
+        )
+
+    assert res.output == "fixed and verified"
+    assert step == 4
+    assert "return a + b" in target.read_text(encoding="utf-8")
+
+
+def test_wrap_up_at_limits_returns_final_answer(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(mode="full"),
+        harness=HarnessSettings(request_limit=2, require_verification=False),
+    )
+    agent = build_agent(settings)
+    (tmp_path / "a.txt").write_text("hello\n", encoding="utf-8")
+
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "a.txt"})])
+        # On request 2 (the limit), WrapUpAtLimits sets tool_choice='none' so model answers cleanly
+        assert info.model_settings is not None
+        assert info.model_settings.get("tool_choice") == "none"
+        return ModelResponse(parts=[TextPart("wrapped up cleanly")])
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = agent.run_sync("Read a.txt", usage_limits=build_usage_limits(settings.harness))
+    assert res.output == "wrapped up cleanly"
