@@ -16,6 +16,7 @@ from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
 
+from small_coder.permissions import ApprovalPromptInfo
 from small_coder.settings import AppSettings, SandboxSettings
 from small_coder.tui import (
     FileReferenceCompleter,
@@ -26,6 +27,8 @@ from small_coder.tui import (
     TranscriptControl,
     TranscriptStreamDisplay,
     _approval_choice_for_key,
+    _approval_fragments,
+    _approval_hint_fragments,
     format_footer_line,
     format_footer_lines,
     format_sandbox_label,
@@ -172,6 +175,9 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     )
     tui = FullScreenTUI(settings, history=InMemoryHistory())
     assert tui.app.full_screen is True
+    approval_height = cast(Dimension, tui.approval_content_window.height)
+    assert approval_height.max == 5
+    assert len(tui.approval_panel.children) == 2
     editor_height = cast(Dimension, tui.editor.window.height)
     assert editor_height.min == 3
     assert editor_height.max == 3
@@ -287,3 +293,37 @@ async def test_turn_usage_is_rendered_in_footer_not_transcript(tmp_path: Path) -
     assert all(entry.kind != "meta" for entry in tui.transcript.entries)
     assert tui.status.session_usage.input_tokens == 1943
     assert tui.status.session_usage.output_tokens == 42
+
+
+def test_compact_approval_fragments_and_person_only_hint() -> None:
+    info = ApprovalPromptInfo(
+        call=ToolCallPart("write_file", {"path": "app.py", "content": "new"}),
+        action="write",
+        subject="app.py",
+        reason="Confirm write",
+        diff_preview="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new\n+extra\n+more",
+    )
+    fragments = _approval_fragments(info)
+    text = "".join(part[1] for part in fragments)
+    assert text.count("\n") <= 5
+    assert "Confirm write" in text
+    assert "+new" in text
+    assert "+more" not in text
+    assert "more lines" in text
+    assert not text.endswith("\n")
+
+    hint = "".join(part[1] for part in _approval_hint_fragments(info))
+    assert "[y/Enter] allow once" in hint
+    assert "[s] same target" in hint
+
+    protected = ApprovalPromptInfo(
+        call=info.call,
+        action=info.action,
+        subject=".env",
+        reason=info.reason,
+        person_only=True,
+    )
+    protected_hint = "".join(part[1] for part in _approval_hint_fragments(protected))
+    assert "[y/Enter] allow once" in protected_hint
+    assert "[s]" not in protected_hint
+    assert "[t]" not in protected_hint
