@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from small_coder.settings import AgentSettings, AppSettings, load_settings
+from small_coder.settings import (
+    AgentSettings,
+    AppSettings,
+    HarnessSettings,
+    SandboxSettings,
+    load_settings,
+)
 
 
 def test_default_settings_target_qwen4_and_four_tool_defaults() -> None:
@@ -76,3 +82,11 @@ def test_load_settings_missing_toml_raises(tmp_path: Path) -> None:
 def test_invalid_agent_bounds_rejected() -> None:
     with pytest.raises(ValidationError):
         AgentSettings(context_window=0)
+
+
+def test_cross_field_validators_reject_invalid_combinations() -> None:
+    with pytest.raises(ValidationError, match="compact_target_fraction"):
+        HarnessSettings(compact_at_fraction=0.6, compact_target_fraction=0.7)
+
+    with pytest.raises(ValidationError, match="allowed_hosts"):
+        SandboxSettings(allow_internet_access=False, allowed_hosts=["pypi.org"])

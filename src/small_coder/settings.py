@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_ai.messages import Authority
 from pydantic_ai.settings import ThinkingLevel
 from pydantic_ai_harness.permissions import PermissionMode
@@ -65,6 +65,12 @@ class HarnessSettings(BaseModel):
     retry_on_model_errors: bool = True
     caching: bool = True
 
+    @model_validator(mode="after")
+    def _validate_compaction_fractions(self) -> HarnessSettings:
+        if self.compact_target_fraction >= self.compact_at_fraction:
+            raise ValueError("`compact_target_fraction` must be less than `compact_at_fraction`.")
+        return self
+
 
 class PermissionsSettings(BaseModel):
     """Tool permission mode, rules, and protected path/command guards."""
@@ -94,6 +100,12 @@ class SandboxSettings(BaseModel):
     read_only: bool = False
     authority: Authority = "operator"
     extra: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_network_options(self) -> SandboxSettings:
+        if not self.allow_internet_access and self.allowed_hosts:
+            raise ValueError("`allowed_hosts` requires `allow_internet_access=True`.")
+        return self
 
 
 class PluginSettings(BaseModel):

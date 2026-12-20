@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -56,11 +57,21 @@ def load_symbol(spec: str) -> Any:
 
 
 def load_entry_points(group: str) -> dict[str, Any]:
-    """Discover installed plugins registered under `group`."""
+    """Discover installed plugins registered under `group`, skipping broken entries."""
     discovered: dict[str, Any] = {}
     for ep in load_metadata_entry_points(group=group):
-        discovered[ep.name] = ep.load()
+        try:
+            discovered[ep.name] = ep.load()
+        except Exception as exc:
+            warnings.warn(f"Skipping broken plugin entry point {ep.name!r}: {exc}", stacklevel=2)
     return discovered
+
+
+def _instantiate(factory: Any, name: str, /, **kwargs: Any) -> Any:
+    try:
+        return factory(**kwargs)
+    except (TypeError, ValueError) as exc:
+        raise PluginError(f"Invalid configuration for {name!r}: {exc}") from exc
 
 
 def _parse_plugin_spec(
@@ -98,10 +109,10 @@ def resolve_capability(
         return target
 
     if isinstance(target, type) and issubclass(target, AbstractCapability):
-        return target(**kwargs)
+        return _instantiate(target, name, **kwargs)
 
     if callable(target) and not isinstance(target, type):
-        instance = target(**kwargs)
+        instance = _instantiate(target, name, **kwargs)
         if isinstance(instance, AbstractCapability):
             return instance
 
@@ -184,7 +195,9 @@ def resolve_workspace(
             raise PluginError(
                 "AppleContainer requires 'pydantic-ai-apple-container' (macOS Apple Silicon)."
             ) from exc
-        return AppleContainer(
+        return _instantiate(
+            AppleContainer,
+            "apple-container",
             image=settings.image,
             working_dir=settings.container_working_dir,
             allow_internet_access=settings.allow_internet_access,
@@ -203,7 +216,9 @@ def resolve_workspace(
         if settings.mount_project:
             host_dir = Path(settings.working_dir).resolve()
             docker_args = ["--volume", f"{host_dir}:{settings.container_working_dir}", *docker_args]
-        return DockerContainer(
+        return _instantiate(
+            DockerContainer,
+            "docker",
             image=settings.image,
             working_dir=settings.container_working_dir,
             allow_internet_access=settings.allow_internet_access,
@@ -219,7 +234,9 @@ def resolve_workspace(
             raise PluginError(
                 "BoxLiteSandbox requires extra 'boxlite': run `uv add 'small-coder[boxlite]'`."
             ) from exc
-        return BoxLiteSandbox(
+        return _instantiate(
+            BoxLiteSandbox,
+            "boxlite",
             image=settings.image,
             working_dir=settings.container_working_dir,
             allow_internet_access=settings.allow_internet_access,
@@ -237,7 +254,9 @@ def resolve_workspace(
             raise PluginError(
                 "SmolSandbox requires extra 'smol': run `uv add 'small-coder[smol]'`."
             ) from exc
-        return SmolSandbox(
+        return _instantiate(
+            SmolSandbox,
+            "smol",
             image=settings.image,
             working_dir=settings.container_working_dir,
             allow_internet_access=settings.allow_internet_access,
@@ -251,7 +270,7 @@ def resolve_workspace(
     if isinstance(target, AbstractCapability):
         return target
     if isinstance(target, type) and issubclass(target, AbstractCapability):
-        return target(**settings.extra)
+        return _instantiate(target, backend, **settings.extra)
     if isinstance(target, WorkspaceBackend) or (
         isinstance(target, type) and hasattr(target, "working_dir") and hasattr(target, "ref")
     ):
