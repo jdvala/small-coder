@@ -40,6 +40,14 @@ Run against Docker with read-only permissions:
 uv run small-coder --sandbox docker --mode read-only "Review main.py for bugs"
 ```
 
+## Sandbox Sync Behavior (`apple-container` / `smol`)
+
+Unlike bind-mounted backends (`docker`, `boxlite`), `apple-container` and `smol` copy project files into an isolated container on the first turn (skipping `.venv` on macOS and running `uv sync` if `allow_internet_access = true`), and automatically sync modified files back to the host on exit (or manually via `/sync-back`).
+
+- **Only byte-changed files are counted:** `/sync-back` compares container files against the host (excluding `.venv`, `.git`, and caches). After `/sync-back` writes changes, exiting immediately afterward sees `0` differences.
+- **`uv sync` side effects:** Even without agent edits, `uv sync` on the first turn may update `uv.lock` or package metadata, which will be synced back.
+- **Avoid host edits mid-session:** Do not edit files on the host while an unmounted sandbox container is running — sync-back treats any byte mismatch as a container change and will overwrite the host copy.
+
 ## Interactive Full-Screen TUI
 
 When stdin and stdout are attached to a terminal, interactive sessions run a flat, pi-inspired full-screen TUI with a minimal header (brand/version and separator rule), scrollable transcript, compact bottom approval area, three-line editor, and two-line status footer. Piped stdin, tests, and custom prompt readers keep the plain line-oriented output path.
