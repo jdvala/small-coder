@@ -11,7 +11,6 @@ from pydantic import SecretStr
 from pydantic_ai.capabilities import AbstractCapability, LocalWorkspace
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.ollama import OllamaProvider
-from pydantic_ai_apple_container import AppleContainer
 from pydantic_ai_harness.docker_container import DockerContainer
 
 from small_coder.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_settings
@@ -107,6 +106,15 @@ def test_resolve_workspace_builtin_backends(tmp_path: Path) -> None:
     local = resolve_workspace(SandboxSettings(backend="local", working_dir=tmp_path))
     assert isinstance(local, LocalWorkspace)
 
+    docker = resolve_workspace(
+        SandboxSettings(backend="docker", working_dir=tmp_path, mount_project=True)
+    )
+    assert isinstance(docker, DockerContainer)
+    assert "--volume" in docker.docker_args
+
+
+def test_resolve_workspace_apple_container() -> None:
+    apple_container = pytest.importorskip("pydantic_ai_apple_container")
     apple = resolve_workspace(
         SandboxSettings(
             backend="apple-container",
@@ -115,15 +123,9 @@ def test_resolve_workspace_builtin_backends(tmp_path: Path) -> None:
             memory="1G",
         )
     )
-    assert isinstance(apple, AppleContainer)
+    assert isinstance(apple, apple_container.AppleContainer)
     assert apple.image == "ubuntu:24.04"
     assert apple.allow_internet_access is False
-
-    docker = resolve_workspace(
-        SandboxSettings(backend="docker", working_dir=tmp_path, mount_project=True)
-    )
-    assert isinstance(docker, DockerContainer)
-    assert "--volume" in docker.docker_args
 
 
 def test_resolve_workspace_custom_backend() -> None:
@@ -159,10 +161,10 @@ def test_example_plugins_resolve_cleanly(tmp_path: Path) -> None:
 
 
 def test_invalid_workspace_extra_raises_plugin_error() -> None:
-    with pytest.raises(PluginError, match="Invalid configuration for 'apple-container'"):
+    with pytest.raises(PluginError, match="Invalid configuration for 'docker'"):
         resolve_workspace(
             SandboxSettings(
-                backend="apple-container",
+                backend="docker",
                 extra={"nonexistent_option": 123},
             )
         )
