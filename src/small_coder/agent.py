@@ -51,6 +51,7 @@ from small_coder.permissions import (
 )
 from small_coder.plugins import (
     PluginError,
+    SyncProjectCapability,
     destroy_workspace_ref,
     load_entry_points,
     resolve_capability,
@@ -227,29 +228,44 @@ def build_capabilities(
 
     capabilities: list[AbstractCapability[Any]] = [
         resolve_workspace(settings.sandbox, entry_points),
-        FileSystem(
-            tools=("read_file", "write_file", "edit_file"),
-            content_hashes=False,
-            max_read_lines=harness.max_read_lines,
-            max_read_chars=harness.max_read_chars,
-            max_line_chars=1_000,
-            max_retries=5,
-        ),
-        Shell(
-            tools=("run_command",),
-            denied_commands=[],
-            default_timeout=harness.command_timeout,
-            max_output_chars=harness.max_command_output_chars,
-            persist_cwd=harness.persist_cwd,
-        ),
-        permissions,
-        RequireToolApproval(
-            settings=settings.permissions,
-            session_state=state,
-            remembered=permissions.remembered,
-        ),
-        HandleDeferredToolCalls(deferred_handler),
     ]
+    if (
+        settings.sandbox.backend in ("apple-container", "smol")
+        and settings.sandbox.mount_project
+        and not settings.sandbox.read_only
+    ):
+        capabilities.append(
+            SyncProjectCapability(
+                host_dir=settings.sandbox.working_dir,
+                allow_internet_access=settings.sandbox.allow_internet_access,
+            )
+        )
+    capabilities.extend(
+        [
+            FileSystem(
+                tools=("read_file", "write_file", "edit_file"),
+                content_hashes=False,
+                max_read_lines=harness.max_read_lines,
+                max_read_chars=harness.max_read_chars,
+                max_line_chars=1_000,
+                max_retries=5,
+            ),
+            Shell(
+                tools=("run_command",),
+                denied_commands=[],
+                default_timeout=harness.command_timeout,
+                max_output_chars=harness.max_command_output_chars,
+                persist_cwd=harness.persist_cwd,
+            ),
+            permissions,
+            RequireToolApproval(
+                settings=settings.permissions,
+                session_state=state,
+                remembered=permissions.remembered,
+            ),
+            HandleDeferredToolCalls(deferred_handler),
+        ]
+    )
     if on_workspace_ref is not None:
         capabilities.append(TrackWorkspaceRef(on_ref=on_workspace_ref))
 

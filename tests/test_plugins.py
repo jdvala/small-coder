@@ -8,10 +8,13 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, LocalWorkspace
 from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.ollama import OllamaProvider
-from pydantic_ai.workspaces import WorkspaceRef
+from pydantic_ai.usage import RunUsage
+from pydantic_ai.workspaces import ReadOnlyWorkspace, Workspace, WorkspaceRef
 from pydantic_ai_harness.docker_container import DockerContainer
 
 from small_coder.agent import build_workspace_ref_destroyer
@@ -19,11 +22,14 @@ from small_coder.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_
 from small_coder.plugins import (
     CustomWorkspaceCapability,
     PluginError,
+    ReadOnlyWorkspaceCapability,
+    SyncProjectCapability,
     destroy_workspace_ref,
     load_entry_points,
     parse_memory_mb,
     resolve_capability,
     resolve_workspace,
+    sync_workspace_files,
     warm_workspace,
 )
 from small_coder.settings import AgentSettings, SandboxSettings
@@ -116,6 +122,13 @@ def test_resolve_workspace_builtin_backends(tmp_path: Path) -> None:
     )
     assert isinstance(docker, DockerContainer)
     assert "--volume" in docker.docker_args
+
+    docker_ro = resolve_workspace(
+        SandboxSettings(backend="docker", working_dir=tmp_path, mount_project=True, read_only=True)
+    )
+    assert isinstance(docker_ro, ReadOnlyWorkspaceCapability)
+    assert isinstance(docker_ro.inner, DockerContainer)
+    assert any(arg.endswith(":ro") for arg in docker_ro.inner.docker_args)
 
 
 def test_resolve_workspace_apple_container() -> None:
@@ -230,3 +243,79 @@ async def test_warm_and_destroy_workspace_lifecycle(tmp_path: Path) -> None:
         SandboxSettings(backend="local", working_dir=tmp_path)
     )
     assert await destroyer(ref) is False
+
+
+@pytest.mark.anyio
+async def test_sync_workspace_files_copies_all_files(tmp_path: Path) -> None:
+    src = tmp_path / "src_repo"
+    dst = tmp_path / "dst_repo"
+    src.mkdir()
+    dst.mkdir()
+    (src / "app.py").write_text("print('ok')\n", encoding="utf-8")
+    (src / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (src / ".venv").mkdir()
+    (src / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    (src / ".git").mkdir()
+    (src / ".git" / "config").write_text("git\n", encoding="utf-8")
+
+    dst_cap = resolve_workspace(SandboxSettings(backend="local", working_dir=dst))
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    resolved = dst_cap.get_workspace(ctx, ref=None)
+    assert resolved is not None
+    ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
+
+    copied = await sync_workspace_files(ws, src)
+    assert copied == 4
+    assert (dst / "app.py").read_text(encoding="utf-8") == "print('ok')\n"
+    assert (dst / ".env").read_text(encoding="utf-8") == "SECRET=1\n"
+    assert (dst / ".venv" / "pyvenv.cfg").read_text(encoding="utf-8") == "home = /usr/bin\n"
+    assert (dst / ".git" / "config").read_text(encoding="utf-8") == "git\n"
+    assert isinstance(ReadOnlyWorkspace(ws), ReadOnlyWorkspace)
+
+
+@pytest.mark.anyio
+async def test_sync_project_capability_skips_venv_on_darwin_and_runs_uv_sync_when_online(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    src = tmp_path / "src_repo"
+    src.mkdir()
+    (src / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    (src / ".venv").mkdir()
+    (src / ".venv" / "pyvenv.cfg").write_text("mac\n", encoding="utf-8")
+
+    monkeypatch.setattr("small_coder.plugins.platform.system", lambda: "Darwin")
+
+    written: list[str] = []
+    commands: list[str] = []
+
+    class FakeWorkspace:
+        read_only = False
+        ref = WorkspaceRef(provider="apple-container", id="c1")
+
+        async def working_dir(self) -> str:
+            return "/workspace"
+
+        async def write_bytes(self, path: str, data: bytes) -> None:
+            _ = data
+            written.append(path)
+
+        async def run(self, command: str, **kwargs: Any) -> Any:
+            _ = kwargs
+            commands.append(command)
+            return None
+
+    ctx_online = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    ctx_online = ctx_online  # type: ignore[assignment]
+    object.__setattr__(ctx_online, "workspace", FakeWorkspace())
+
+    online_cap = SyncProjectCapability(host_dir=src, allow_internet_access=True)
+    await online_cap.before_run(ctx_online)
+    assert written == ["pyproject.toml"]
+    assert len(commands) == 1 and "uv sync" in commands[0]
+
+    commands.clear()
+    written.clear()
+    offline_cap = SyncProjectCapability(host_dir=src, allow_internet_access=False)
+    await offline_cap.before_run(ctx_online)
+    assert written == ["pyproject.toml"]
+    assert commands == []
