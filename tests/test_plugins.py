@@ -437,3 +437,23 @@ async def test_sync_project_capability_shares_synced_refs_across_rebuilds(
     await cap2.before_run(ctx)
     assert writes == []
     assert statuses == []
+
+
+def test_sandbox_containerfile_and_build_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from small_coder.sandbox import CONTAINERFILE_PATH, build_sandbox_image_cmd
+
+    assert CONTAINERFILE_PATH.is_file()
+    containerfile_text = CONTAINERFILE_PATH.read_text()
+    assert "ghcr.io/astral-sh/uv:python3.12-bookworm-slim" in containerfile_text
+    assert "ripgrep" in containerfile_text
+    assert "useradd -m -u 1001" in containerfile_text
+
+    monkeypatch.setattr(
+        "small_coder.sandbox.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in ("container", "docker") else None,
+    )
+    cmd_apple = build_sandbox_image_cmd("apple-container", image="custom:1")
+    assert cmd_apple[:4] == ["container", "build", "--tag", "custom:1"]
+
+    cmd_docker = build_sandbox_image_cmd("docker")
+    assert cmd_docker[:4] == ["docker", "build", "--tag", "small-coder-sandbox:latest"]

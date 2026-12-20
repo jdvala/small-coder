@@ -494,9 +494,10 @@ async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> int
     """Copy modified or new files from a sandbox `workspace` back into `host_dir`."""
     root = host_dir.resolve()
     archive_name = ".small_coder_sync_back.tar.gz"
+    tmp_archive = f"/tmp/{archive_name}"
     excludes = " ".join(f"--exclude='{pat}'" for pat in _SYNC_BACK_EXCLUDES)
     result = await workspace.run(
-        f"tar {excludes} -czf {archive_name} .",
+        f"tar {excludes} -czf {tmp_archive} . && mv {tmp_archive} {archive_name}",
         shell=True,
     )
     if result.exit_code != 0:
@@ -526,6 +527,7 @@ async def sync_back_workspace_ref(
     ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
     if ws.read_only:
         return 0
+    await ws.working_dir()
     return await sync_back_workspace_files(ws, host_dir)
 
 

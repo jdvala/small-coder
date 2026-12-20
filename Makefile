@@ -1,4 +1,4 @@
-.PHONY: run check test fmt lint
+.PHONY: run check test fmt lint sandbox-image
 
 run:
 	uv run small-coder --config small-coder.mlx.toml
@@ -22,3 +22,6 @@ fmt:
 lint:
 	uv run ruff check .
 	uv run ty check
+
+sandbox-image:
+	uv run small-coder --build-sandbox
