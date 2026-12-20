@@ -18,6 +18,7 @@ from small_coder.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_
 from small_coder.plugins import (
     CustomWorkspaceCapability,
     PluginError,
+    load_entry_points,
     parse_memory_mb,
     resolve_capability,
     resolve_workspace,
@@ -155,3 +156,42 @@ def test_example_plugins_resolve_cleanly(tmp_path: Path) -> None:
         )
     )
     assert isinstance(ws, CustomWorkspaceCapability)
+
+
+def test_invalid_workspace_extra_raises_plugin_error() -> None:
+    with pytest.raises(PluginError, match="Invalid configuration for 'apple-container'"):
+        resolve_workspace(
+            SandboxSettings(
+                backend="apple-container",
+                extra={"nonexistent_option": 123},
+            )
+        )
+
+
+def test_missing_sandbox_extras_raise_clear_plugin_error() -> None:
+    with pytest.raises(PluginError, match="boxlite"):
+        resolve_workspace(SandboxSettings(backend="boxlite"))
+    with pytest.raises(PluginError, match="smol"):
+        resolve_workspace(SandboxSettings(backend="smol"))
+
+
+def test_load_entry_points_skips_broken_plugin(monkeypatch: pytest.MonkeyPatch) -> None:
+    class BrokenEntryPoint:
+        name = "broken"
+
+        def load(self) -> Any:
+            raise RuntimeError("boom")
+
+    class GoodEntryPoint:
+        name = "good"
+
+        def load(self) -> Any:
+            return DummyCapability
+
+    monkeypatch.setattr(
+        "small_coder.plugins.load_metadata_entry_points",
+        lambda *, group: [BrokenEntryPoint(), GoodEntryPoint()],
+    )
+    with pytest.warns(UserWarning, match="Skipping broken plugin entry point 'broken'"):
+        loaded = load_entry_points("small_coder.plugins")
+    assert loaded == {"good": DummyCapability}
