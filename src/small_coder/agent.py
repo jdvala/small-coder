@@ -19,7 +19,6 @@ from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
 from pydantic_ai.workspaces import WorkspaceRef
-from pydantic_ai_harness.adaptive_reasoning import AdaptiveReasoning
 from pydantic_ai_harness.compaction import (
     ClampOversizedMessages,
     ClearToolResults,
@@ -62,6 +61,8 @@ from small_coder.small_model import (
     SMALL_MODEL_INSTRUCTIONS,
     ExhaustedRetryRecovery,
     SetToolStrict,
+    ThinkingBudgetState,
+    build_adaptive_reasoning,
     build_loop_detector,
     build_tool_output_limits,
 )
@@ -254,15 +255,13 @@ def build_capabilities(
 
     if harness.repo_context:
         capabilities.append(RepoContext(walk_up="repo_root", tools=()))
+    budget_state = ThinkingBudgetState()
     if settings.agent.adaptive_reasoning:
-        capabilities.append(
-            AdaptiveReasoning(
-                deliberate=settings.agent.deliberate_thinking,
-                routine=settings.agent.routine_thinking,
-            )
-        )
+        capabilities.append(build_adaptive_reasoning(settings.agent, budget_state=budget_state))
     if harness.detect_loops:
-        capabilities.append(build_loop_detector(settings.agent.max_thinking_chars))
+        capabilities.append(
+            build_loop_detector(settings.agent.max_thinking_chars, budget_state=budget_state)
+        )
     if harness.repair_tool_arguments:
         capabilities.append(RepairToolArguments())
     if harness.report_tool_errors:
@@ -326,6 +325,7 @@ def build_agent(
         name="small_coder",
         instructions=SMALL_MODEL_INSTRUCTIONS,
         model_settings=model_settings,
+        retries=3 if resolved.harness.detect_loops else 1,
         capabilities=build_capabilities(
             resolved,
             approver=approver,

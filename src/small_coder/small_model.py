@@ -8,8 +8,17 @@ from typing import Any
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import ModelRetry, ToolFailed, UnexpectedModelBehavior
-from pydantic_ai.messages import SystemPromptPart, ToolCallPart
+from pydantic_ai.messages import (
+    BaseToolReturnPart,
+    ModelRequest,
+    RetryFeedbackPart,
+    SystemPromptPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.settings import ThinkingLevel
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
+from pydantic_ai_harness.adaptive_reasoning import AdaptiveReasoning
 from pydantic_ai_harness.detect_loops import (
     DetectedLoop,
     DetectLoops,
@@ -19,12 +28,15 @@ from pydantic_ai_harness.detect_loops import (
 )
 from pydantic_ai_harness.tool_output_limits import Band, Spill, ToolOutputLimits, Truncate
 
+from small_coder.settings import AgentSettings
+
 SMALL_MODEL_INSTRUCTIONS = """You are a focused, pragmatic coding agent with 4 tools: \
 `read_file`, `write_file`, `edit_file`, and `run_command`.
 
 Rules:
 - Read relevant files with `read_file` before editing; do not guess file contents or symbols.
-- Keep reasoning short and concrete. Once you know the next step, call a tool immediately.
+- Keep thinking brief (2-4 short sentences max); once you know the next step, call a tool or \
+answer immediately.
 - Make minimal, targeted edits with `edit_file` (or `write_file` for new files).
 - Run tests or linters with `run_command` to verify changes before finishing.
 - If a tool fails, inspect the error and adjust your approach instead of repeating the same call."""
@@ -39,11 +51,27 @@ _IN_RESPONSE_PATTERNS = frozenset(
 )
 
 
+@dataclass
+class ThinkingBudgetState:
+    """Tracks whether the next model request must disable thinking after an interruption."""
+
+    suppress_next_thinking: bool = False
+
+
+def _unclosed_think_chars(text: str) -> int:
+    start = text.rfind("<think>")
+    if start < 0:
+        return 0
+    if "</think>" in text[start:]:
+        return 0
+    return len(text) - start
+
+
 @dataclass(kw_only=True)
 class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
     """Detect both verbatim repetition and runaway non-repeating thinking."""
 
-    max_thinking_chars: int = 6_000
+    max_thinking_chars: int = 2_500
 
     async def detect(self, ctx: RunContext[AgentDepsT], sample: StreamSample) -> Repetition | None:
         repeated = await super().detect(ctx, sample)
@@ -52,28 +80,74 @@ class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
         if sample.channel == "thinking" and sample.total_chars > self.max_thinking_chars:
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
+        if (
+            sample.channel == "text"
+            and _unclosed_think_chars(sample.text) > self.max_thinking_chars
+        ):
+            snippet = sample.text[-80:].strip() or "thinking budget exceeded"
+            return Repetition(text=snippet, count=1)
         return None
 
 
-def _handle_small_model_loop(ctx: RunContext[Any], loop: DetectedLoop) -> None:
-    """Interrupt overthinking and repeated-action loops with clear course correction."""
-    if loop.pattern == "repeated_thinking" and loop.count == 1:
-        ctx.enqueue(
-            SystemPromptPart(
-                content=(
-                    "You spent too long thinking without acting. Stop deliberating and "
-                    "immediately call a tool or give a concise final answer."
+def _make_loop_handler(budget_state: ThinkingBudgetState | None):
+    def handle(ctx: RunContext[Any], loop: DetectedLoop) -> None:
+        """Interrupt overthinking and repeated-action loops with clear course correction."""
+        if loop.pattern == "repeated_thinking" and loop.count == 1:
+            if budget_state is not None:
+                budget_state.suppress_next_thinking = True
+            ctx.enqueue(
+                SystemPromptPart(
+                    content=(
+                        "You spent too long thinking without acting. Stop deliberating and "
+                        "immediately call a tool or give a concise final answer."
+                    )
                 )
             )
+            raise ModelRetry("Thinking budget exceeded; take concrete action now.")
+
+        ctx.enqueue(SystemPromptPart(content=loop.message))
+        if loop.pattern in _IN_RESPONSE_PATTERNS:
+            raise ModelRetry(
+                "Your previous response kept repeating itself; try a different approach."
+            )
+
+    return handle
+
+
+def build_adaptive_reasoning(
+    settings: AgentSettings,
+    *,
+    budget_state: ThinkingBudgetState | None = None,
+) -> AdaptiveReasoning[Any]:
+    """Create `AdaptiveReasoning` that disables thinking on routine and retry steps."""
+
+    def select(ctx: RunContext[Any]) -> ThinkingLevel | None:
+        if budget_state is not None and budget_state.suppress_next_thinking:
+            budget_state.suppress_next_thinking = False
+            return False
+        parts = next(
+            message for message in reversed(ctx.messages) if isinstance(message, ModelRequest)
+        ).parts
+        returns = [part for part in parts if isinstance(part, BaseToolReturnPart)]
+        routine = (
+            bool(returns)
+            and all(part.outcome == "success" for part in returns)
+            and not any(isinstance(part, UserPromptPart | RetryFeedbackPart) for part in parts)
         )
-        raise ModelRetry("Thinking budget exceeded; take concrete action now.")
+        return settings.routine_thinking if routine else settings.deliberate_thinking
 
-    ctx.enqueue(SystemPromptPart(content=loop.message))
-    if loop.pattern in _IN_RESPONSE_PATTERNS:
-        raise ModelRetry("Your previous response kept repeating itself; try a different approach.")
+    return AdaptiveReasoning(
+        deliberate=settings.deliberate_thinking,
+        routine=settings.routine_thinking,
+        select=select,
+    )
 
 
-def build_loop_detector(max_thinking_chars: int) -> DetectLoops[Any]:
+def build_loop_detector(
+    max_thinking_chars: int,
+    *,
+    budget_state: ThinkingBudgetState | None = None,
+) -> DetectLoops[Any]:
     """Create `DetectLoops` configured for small-model overthinking and loop recovery."""
     return DetectLoops(
         repeated_call_threshold=4,
@@ -81,7 +155,7 @@ def build_loop_detector(max_thinking_chars: int) -> DetectLoops[Any]:
         alternating_calls_threshold=3,
         repeated_text_threshold=3,
         stream_detector=ThinkingBudgetDetector(max_thinking_chars=max_thinking_chars),
-        action=_handle_small_model_loop,
+        action=_make_loop_handler(budget_state),
     )
 
 
