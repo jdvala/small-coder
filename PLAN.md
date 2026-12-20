@@ -144,6 +144,7 @@ class AgentSettings(BaseModel):
     max_thinking_chars: int = 6_000
     tool_strict: bool | None = False  # False avoids strict-mode rejection on Qwen/local servers
 
+
 class HarnessSettings(BaseModel):
     request_limit: int = 40
     tool_calls_limit: int = 80
@@ -171,6 +172,7 @@ class HarnessSettings(BaseModel):
     retry_on_model_errors: bool = True
     caching: bool = True
 
+
 class PermissionsSettings(BaseModel):
     mode: PermissionMode = "auto"
     allow: list[str] = Field(default_factory=list)
@@ -180,6 +182,7 @@ class PermissionsSettings(BaseModel):
         default_factory=lambda: [".git/hooks", ".env", ".env.*", "*.pem", "*.key"]
     )
     protected_commands: list[str] = Field(default_factory=list)
+
 
 class SandboxSettings(BaseModel):
     backend: str = "local"
@@ -195,10 +198,12 @@ class SandboxSettings(BaseModel):
     authority: Authority = "operator"
     extra: dict[str, Any] = Field(default_factory=dict)
 
+
 class PluginSettings(BaseModel):
     capabilities: list[str | dict[str, dict[str, Any]]] = Field(default_factory=list)
     entry_point_group: str = "small_coder.plugins"
     allow_extra_tools: bool = False
+
 
 class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
