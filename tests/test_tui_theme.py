@@ -19,6 +19,7 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
     expected = {
         "header",
         "footer",
+        "editor.rule",
         "editor.border",
         "editor.title",
         "text-area",
@@ -39,8 +40,11 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
 
 
 def test_build_tui_style_uses_custom_palette() -> None:
-    palette = TuiPalette(accent="#ff0000", bar_bg="#010203")
+    palette = TuiPalette(accent="#ff0000", bar_bg="#010203", dim="#123456")
     style = build_tui_style(palette)
     rules = dict(style.style_rules)
     assert "#ff0000" in rules["transcript.user"]
-    assert "bg:#010203" in rules["footer"]
+    assert "bg:#010203" in rules["completion-menu"]
+    assert "#123456" in rules["editor.rule"]
+    assert rules["footer"].startswith("bg:default")
+    assert rules["header"].startswith("bg:default")
