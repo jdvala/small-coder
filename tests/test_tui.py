@@ -78,9 +78,8 @@ def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
     narrow = format_footer_line(state, width=24)
     assert len(narrow) <= 24
 
-    busy = format_footer_line(state, width=120, busy=True, scrolled=True)
-    assert "● working" in busy
-    assert "↑ scrolled" in busy
+    scrolled = format_footer_line(state, width=120, scrolled=True)
+    assert "↑ scrolled" in scrolled
 
     meta, hint = format_footer_lines(state, width=120)
     assert meta == format_footer_line(state, width=120)
@@ -175,6 +174,13 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     )
     tui = FullScreenTUI(settings, history=InMemoryHistory())
     assert tui.app.full_screen is True
+    assert tui.header_rule_window.char == "─"
+    tui._busy = True
+    header_text = "".join(part[1] for part in tui._header_fragments())
+    assert "working" in header_text
+    footer_text = "".join(part[1] for part in tui._footer_fragments())
+    assert "working" not in footer_text
+    tui._busy = False
     approval_height = cast(Dimension, tui.approval_content_window.height)
     assert approval_height.max == 5
     assert len(tui.approval_panel.children) == 2

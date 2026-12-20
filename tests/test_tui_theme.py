@@ -18,6 +18,8 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
     class_names = {rule[0] for rule in style.style_rules}
     expected = {
         "header",
+        "header.rule",
+        "header.status",
         "footer",
         "editor.rule",
         "editor.border",

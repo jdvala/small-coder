@@ -89,6 +89,7 @@ TUI_STYLE = build_tui_style()
 _ESCAPE_FLUSH_SECONDS = 0.05
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
 _MAX_APPROVAL_DIFF_LINES = 2
+_SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
     "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
@@ -298,7 +299,6 @@ def format_footer_line(
     state: SessionStatusState,
     *,
     width: int,
-    busy: bool = False,
     scrolled: bool = False,
 ) -> str:
     """Build the width-aware metadata footer line."""
@@ -307,20 +307,16 @@ def format_footer_line(
     window = max(1, state.settings.agent.context_window)
     ctx_pct = min(100, round((state.last_context_tokens / window) * 100))
     cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
-    status = " · ● working" if busy else ""
     scroll = " · ↑ scrolled" if scrolled else ""
     usage = state.session_usage
     totals = f"↑{usage.input_tokens} ↓{usage.output_tokens}"
     full = (
         f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
-        f"ctx {ctx_pct}% · {totals}{status}{scroll}"
+        f"ctx {ctx_pct}% · {totals}{scroll}"
     )
     if len(full) <= width:
         return full
-    compact = (
-        f" {cwd} · {state.settings.agent.model} · {perm} · "
-        f"ctx {ctx_pct}% · {totals}{status}{scroll}"
-    )
+    compact = f" {cwd} · {state.settings.agent.model} · {perm} · ctx {ctx_pct}% · {totals}{scroll}"
     if len(compact) <= width:
         return compact
     return compact[: max(1, width)]
@@ -330,11 +326,10 @@ def format_footer_lines(
     state: SessionStatusState,
     *,
     width: int,
-    busy: bool = False,
     scrolled: bool = False,
 ) -> tuple[str, str]:
     """Build the two-line footer: session metadata plus last turn usage or hints."""
-    meta = format_footer_line(state, width=width, busy=busy, scrolled=scrolled)
+    meta = format_footer_line(state, width=width, scrolled=scrolled)
     usage_line = f" {state.last_turn_summary}" if state.last_turn_summary else f" {_SHORTCUTS_TEXT}"
     if len(usage_line) > width:
         usage_line = usage_line[: max(1, width)]
@@ -657,6 +652,8 @@ class FullScreenTUI:
         self._cancel_requested = False
         self._should_exit = False
         self._current_token: CancellationToken | None = None
+        self._spinner_index = 0
+        self._spinner_task: asyncio.Task[None] | None = None
         self._queue: list[str] = []
         self._last_ctrl_c = 0.0
         self._history_path = history_path
@@ -713,6 +710,11 @@ class FullScreenTUI:
             height=1,
             style="class:header",
         )
+        self.header_rule_window = Window(
+            height=1,
+            char="─",
+            style="class:header.rule",
+        )
         self.transcript_window = Window(
             self.transcript_control,
             height=Dimension(weight=1),
@@ -730,6 +732,7 @@ class FullScreenTUI:
             HSplit(
                 [
                     self.header_window,
+                    self.header_rule_window,
                     self.transcript_window,
                     ConditionalContainer(
                         content=self.approval_panel,
@@ -773,17 +776,29 @@ class FullScreenTUI:
             return shutil.get_terminal_size((100, 24)).columns
 
     def _header_fragments(self) -> StyleAndTextTuples:
-        return [
-            _text_fragment("header", "small-coder"),
-            _text_fragment("header.dim", f"  v{__version__}"),
+        brand = "small-coder"
+        version = f"  v{__version__}"
+        fragments: StyleAndTextTuples = [
+            _text_fragment("header", brand),
+            _text_fragment("header.dim", version),
         ]
+        if self._busy:
+            width = max(20, self._term_width())
+            status = f"{_SPINNER_FRAMES[self._spinner_index]} working"
+            pad = max(2, width - len(brand) - len(version) - len(status) - 1)
+            fragments.extend(
+                [
+                    _text_fragment("header.dim", " " * pad),
+                    _text_fragment("header.status", status),
+                ]
+            )
+        return fragments
 
     def _footer_fragments(self) -> StyleAndTextTuples:
         width = max(20, self._term_width())
         meta, usage = format_footer_lines(
             self.status,
             width=width,
-            busy=self._busy,
             scrolled=not self.transcript_control.follow,
         )
         return [
@@ -948,14 +963,37 @@ class FullScreenTUI:
         self._busy = True
         self._cancel_requested = False
         self._current_token = CancellationToken()
+        self._start_spinner()
         self._turn_task = asyncio.create_task(self._run_turn(prompt))
         self._refresh()
+
+    def _start_spinner(self) -> None:
+        if self._spinner_task is not None and not self._spinner_task.done():
+            return
+        with contextlib.suppress(RuntimeError):
+            self._spinner_task = asyncio.create_task(self._spin())
+
+    def _stop_spinner(self) -> None:
+        task = self._spinner_task
+        self._spinner_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _spin(self) -> None:
+        try:
+            while self._busy:
+                self._spinner_index = (self._spinner_index + 1) % len(_SPINNER_FRAMES)
+                self._refresh()
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            pass
 
     async def _run_turn(self, prompt: str) -> None:
         agent = self.agent
         if agent is None:
             self.transcript.add_notice("No agent configured.", tone="error")
             self._busy = False
+            self._stop_spinner()
             self._refresh()
             return
         started = time.perf_counter()
@@ -988,6 +1026,7 @@ class FullScreenTUI:
 
     def _finish_turn(self) -> None:
         self._busy = False
+        self._stop_spinner()
         self._turn_task = None
         self._current_token = None
         if self._should_exit:
