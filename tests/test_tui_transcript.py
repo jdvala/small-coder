@@ -1,0 +1,112 @@
+"""Tests for the structured full-screen transcript model and flat rendering."""
+
+from __future__ import annotations
+
+from prompt_toolkit.utils import get_cwidth
+
+from small_coder.tui_transcript import (
+    StyledLine,
+    TranscriptState,
+    wrap_styled_lines,
+)
+
+
+def _line_text(line: StyledLine) -> str:
+    return "".join(text for _, text in line)
+
+
+def _plain(lines: list[StyledLine]) -> str:
+    return "\n".join(_line_text(line) for line in lines)
+
+
+def test_streaming_assistant_and_thinking_append_to_same_entry() -> None:
+    transcript = TranscriptState()
+    transcript.add_user("Hello")
+    transcript.add_assistant_delta("Hi ")
+    transcript.add_assistant_delta("there")
+    transcript.add_thinking_delta("plan ")
+    transcript.add_thinking_delta("more")
+
+    assert [entry.kind for entry in transcript.entries] == ["user", "assistant", "thinking"]
+    assert transcript.entries[1].text == "Hi there"
+    assert transcript.entries[2].text == "plan more"
+
+    collapsed = _plain(transcript.render_lines())
+    assert "❯ Hello" in collapsed
+    assert "Hi there" in collapsed
+    assert "thinking (9 chars)" in collapsed
+    assert "plan more" not in collapsed
+
+    transcript.show_thinking = True
+    expanded = _plain(transcript.render_lines())
+    assert "plan more" in expanded
+
+
+def test_tool_outputs_and_diffs_toggle_in_place() -> None:
+    transcript = TranscriptState()
+    transcript.add_tool_call("run_command", "pytest -q")
+    transcript.add_tool_result(
+        "run_command",
+        "2 passed\n",
+        tool_name="run_command",
+        exit_code=0,
+        line_count=1,
+    )
+    diff = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new"
+    transcript.add_diff("app.py", diff)
+
+    collapsed = _plain(transcript.render_lines())
+    assert "▶ run_command pytest -q" in collapsed
+    assert "✓ run_command · exit 0 · 1 lines (Ctrl+O to expand)" in collapsed
+    assert "✎ app.py +1 −1" in collapsed
+    assert "+new" not in collapsed
+
+    assert transcript.toggle_tool_outputs() is True
+    expanded = _plain(transcript.render_lines())
+    assert "2 passed" in expanded
+    assert "@@ -1 +1 @@" in expanded
+    assert "+new" in expanded
+    assert "-old" in expanded
+
+    assert transcript.toggle_tool_outputs() is False
+    assert "+new" not in _plain(transcript.render_lines())
+
+
+def test_notices_errors_meta_and_clear() -> None:
+    transcript = TranscriptState()
+    transcript.add_notice("Turn cancelled (Esc).", tone="ok")
+    transcript.add_notice("boom", tone="error")
+    transcript.add_meta("12 in · 4 out")
+
+    rendered = _plain(transcript.render_lines())
+    assert "✓ Turn cancelled (Esc)." in rendered
+    assert "✗ boom" in rendered
+    assert "── 12 in · 4 out ──" in rendered
+
+    transcript.clear()
+    assert transcript.render_lines() == []
+
+
+def test_wrap_styled_lines_never_exceeds_width_and_preserves_text() -> None:
+    line: StyledLine = [
+        ("class:transcript.user", "❯ "),
+        ("class:transcript.assistant", "abcdefghij"),
+    ]
+    wrapped = wrap_styled_lines([line], width=6)
+
+    assert len(wrapped) > 1
+    for row in wrapped:
+        assert get_cwidth(_line_text(row)) <= 6
+    assert "".join(_line_text(row) for row in wrapped) == "❯ abcdefghij"
+    assert wrapped[0][0][0] == "class:transcript.user"
+
+
+def test_long_expanded_output_is_bounded() -> None:
+    transcript = TranscriptState(show_tool_outputs=True)
+    body = "\n".join(f"line {i}" for i in range(260))
+    transcript.add_tool_result("run_command", body, exit_code=0, line_count=260)
+
+    rendered = _plain(transcript.render_lines())
+    assert "line 199" in rendered
+    assert "line 200" not in rendered
+    assert "… +60 lines" in rendered
