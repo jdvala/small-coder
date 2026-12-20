@@ -88,7 +88,7 @@ TUI_STYLE = build_tui_style()
 
 _ESCAPE_FLUSH_SECONDS = 0.05
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
-_MAX_APPROVAL_DIFF_LINES = 20
+_MAX_APPROVAL_DIFF_LINES = 2
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
     "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
@@ -580,43 +580,53 @@ def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     tool = info.call.tool_name
     badge = "PERSON ONLY" if info.person_only else info.action
     fragments: StyleAndTextTuples = [
-        _text_fragment("approval.title", f" {tool} ({badge})\n"),
+        _text_fragment("approval.title", f" {tool} ({badge})  "),
         _text_fragment("transcript.assistant", f"{info.reason}\n"),
-        _text_fragment("transcript.info", f"{info.subject}\n"),
     ]
+    subject_lines = [f" {info.subject}"]
     if info.person_only:
-        fragments.append(
-            _text_fragment(
-                "transcript.error",
-                "PERSON ONLY: protected path/rule — session grants are disabled.\n",
-            )
-        )
+        subject_lines.append(" PERSON ONLY: protected path/rule — session grants disabled.")
+    fragments.append(_text_fragment("transcript.info", f"{subject_lines[0]}\n"))
+    if info.person_only:
+        fragments.append(_text_fragment("transcript.error", f"{subject_lines[1]}\n"))
     if info.diff_preview:
         diff_lines = info.diff_preview.splitlines()
-        shown = diff_lines[:_MAX_APPROVAL_DIFF_LINES]
-        fragments.append(_text_fragment("transcript.dim", "\n"))
+        changed = [line for line in diff_lines if not line.startswith(("+++", "---", "@@"))]
+        preview_lines = changed or diff_lines
+        shown = preview_lines[:_MAX_APPROVAL_DIFF_LINES]
         for line in shown:
-            style = "transcript.dim"
-            if line.startswith(("+++", "---")):
-                style = "transcript.diff.meta"
-            elif line.startswith("@@"):
-                style = "transcript.diff.hunk"
-            elif line.startswith("+"):
-                style = "transcript.diff.add"
-            elif line.startswith("-"):
-                style = "transcript.diff.del"
-            fragments.append(_text_fragment(style, f"{line}\n"))
-        if len(diff_lines) > len(shown):
-            extra = len(diff_lines) - len(shown)
-            fragments.append(_text_fragment("transcript.faint", f"… +{extra} more lines\n"))
-    fragments.append(
-        _text_fragment(
-            "approval.hint",
-            "\n Allow? [y/Enter] Once · [s] Same target · [t] Tool session · "
-            "[n/Esc] Deny · [d] Deny + reason",
-        )
-    )
+            style = _approval_diff_style(line)
+            fragments.append(_text_fragment(style, f"   {line}\n"))
+        if len(preview_lines) > len(shown):
+            extra = len(preview_lines) - len(shown)
+            fragments.append(_text_fragment("transcript.faint", f"   … +{extra} more lines\n"))
+    if fragments:
+        last = fragments[-1]
+        fragments[-1] = (last[0], last[1].rstrip("\n"))
     return fragments
+
+
+def _approval_diff_style(line: str) -> str:
+    if line.startswith(("+++", "---")):
+        return "transcript.diff.meta"
+    if line.startswith("@@"):
+        return "transcript.diff.hunk"
+    if line.startswith("+"):
+        return "transcript.diff.add"
+    if line.startswith("-"):
+        return "transcript.diff.del"
+    return "transcript.dim"
+
+
+def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
+    if info.person_only:
+        text = "  [y/Enter] allow once  [n/Esc] deny  [d] deny with reason"
+    else:
+        text = (
+            "  [y/Enter] allow once  [s] same target  [t] tool session  "
+            "[n/Esc] deny  [d] deny with reason"
+        )
+    return [_text_fragment("approval.hint", text)]
 
 
 class FullScreenTUI:
@@ -685,17 +695,19 @@ class FullScreenTUI:
             focusable=True,
             show_cursor=False,
         )
-        self.approval_panel = HSplit(
-            [
-                Window(height=1, char="─", style="class:approval.border"),
-                Window(
-                    self.approval_control,
-                    wrap_lines=True,
-                    height=Dimension(min=1, max=28),
-                ),
-                Window(height=1, char="─", style="class:approval.border"),
-            ]
+        self.approval_content_window = Window(
+            self.approval_control,
+            wrap_lines=True,
+            height=Dimension(min=1, max=5),
+            dont_extend_height=True,
+            style="class:approval",
         )
+        self.approval_hint_window = Window(
+            FormattedTextControl(self._approval_hint_for_control),
+            height=1,
+            style="class:approval.hint",
+        )
+        self.approval_panel = HSplit([self.approval_content_window, self.approval_hint_window])
         self.header_window = Window(
             FormattedTextControl(self._header_fragments),
             height=1,
@@ -749,6 +761,11 @@ class FullScreenTUI:
             return []
         return _approval_fragments(self._pending_approval.info)
 
+    def _approval_hint_for_control(self) -> StyleAndTextTuples:
+        if self._pending_approval is None:
+            return []
+        return _approval_hint_fragments(self._pending_approval.info)
+
     def _term_width(self) -> int:
         try:
             return get_app().output.get_size().columns
@@ -785,8 +802,11 @@ class FullScreenTUI:
 
     def _build_key_bindings(self) -> KeyBindings:
         kb = KeyBindings()
-        approval_focus = has_focus(self.approval_control)
-        editor_focus = has_focus(self.editor.buffer)
+        approval_active = Condition(
+            lambda: self._pending_approval is not None and not self._deny_reason_mode
+        )
+        editor_focus = has_focus(self.editor.buffer) & ~approval_active
+        approval_focus = approval_active
 
         @kb.add("enter", filter=editor_focus)
         def _submit(event: KeyPressEvent) -> None:
