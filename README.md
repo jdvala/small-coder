@@ -11,7 +11,7 @@ A minimal, extensible 4-tool coding harness built with **`pydantic-ai`**, **`pyd
   - **Small-context hygiene:** `BoundToolOutputs` caps large outputs without extra tools, `CompactionThreshold` + `TieredCompaction` (`DeduplicateFileReads` → `ClearToolResults` → `SlidingWindowCompaction`/`SummarizingCompaction`) compacts at 70% of explicit `context_window`, and `ClampOversizedMessages` clamps single runaway parts.
   - **Groundedness & verification:** `RepoContext` loads `AGENTS.md`/`CLAUDE.md`, `ReportStaleFiles` flags externally modified files, `RequireVerification` prompts for test/lint verification after edits, and `WrapUpAtLimits` finishes cleanly at budget limits.
 - **Centralized settings (`pydantic-settings`):** Separated `AgentSettings`, `HarnessSettings`, `PermissionsSettings`, `SandboxSettings`, and `PluginSettings` composed in `AppSettings` (supports `SMALL_CODER_*` env vars, `.env`, and `small-coder.toml`).
-- **Permissions & Sandboxing:** Defaults to `LocalWorkspace` + `Permissions('auto')` with inline `[y/a/N]` approvals (`HandleDeferredToolCalls` + `approval_ask`), and swaps cleanly to `apple-container` (`pydantic-ai-apple-container`), `docker`, `boxlite`, `smol`, or custom `module:Class` plugins.
+- **Permissions & Sandboxing:** Defaults to `strict` approvals (`mode="read-only"`, `ask_every_tool=True`) with inline approval prompts for every tool call, and swaps cleanly to `LocalWorkspace` or `apple-container` (`pydantic-ai-apple-container`), `docker`, `boxlite`, `smol`, or custom `module:Class` plugins.
 
 ## Quick Start
 
@@ -22,7 +22,7 @@ uv run small-coder --version
 uv run small-coder --print-config
 ```
 
-Start an interactive REPL against local Ollama `qwen4`:
+Start an interactive full-screen session against local Ollama `qwen4`:
 
 ```bash
 uv run small-coder
@@ -40,6 +40,17 @@ Run against Docker with read-only permissions:
 uv run small-coder --sandbox docker --mode read-only "Review main.py for bugs"
 ```
 
+## Interactive Full-Screen TUI
+
+When stdin and stdout are attached to a terminal, interactive sessions run a flat, pi-inspired full-screen TUI with a minimal header (brand/version and separator rule), scrollable transcript, compact bottom approval area, three-line editor, and two-line status footer. Piped stdin, tests, and custom prompt readers keep the plain line-oriented output path.
+
+- **Transcript:** streamed assistant text renders markdown (headings, lists, quotes, fenced code, inline formatting, and links) and updates in place; `Ctrl+O` expands/collapses tool output and diffs, and `Ctrl+T` shows/hides thinking blocks. Mouse wheel, `PageUp`/`PageDown` scroll history, while `Ctrl+Home`/`Ctrl+End` jump to the top/bottom.
+- **Editor:** three input lines framed by top/bottom rules; while a turn is running, the top rule splits on the left to show the animated working spinner; `Enter` sends, `Ctrl+J` inserts a newline, `/` completes slash commands with descriptions, and `@` fuzzy-completes project file paths. Typing while a turn is running queues the next message; `Esc` cancels the turn and returns queued input to the editor.
+- **Approvals:** compact prompts appear inline at the bottom above the editor. `y`/`Enter` allows once, `s` allows the same target for the session, `t` allows the tool for the session, `n`/`Esc` denies, and `d` denies with a custom reason. Session-wide grants are disabled for `PERSON ONLY` protected paths/rules.
+- **Slash commands:** `/help`, `/tools`, `/settings`, `/usage`, `/permissions <strict|read-only|auto|full>`, `/diffs`, `/expand`, `/clear`, and `/exit`.
+- **Exit and cancellation:** `Ctrl+C` clears the editor on the first press and exits on a double press; `Ctrl+D` exits when the editor is empty.
+- **Status footer:** line 1 shows working directory, model, permission mode, sandbox label/active container ID, context usage, session token totals, and whether the transcript is scrolled back; line 2 shows the last turn usage summary or keyboard hints before the first turn.
+
 ## Project Structure
 
 ```text
@@ -48,11 +59,16 @@ src/small_coder/
 ├── model.py         # Ollama / OpenAI-compatible / cloud Model builder
 ├── plugins.py       # Capability & workspace plugin loader (module:Class + entry_points)
 ├── small_model.py   # ThinkingBudgetDetector, BoundToolOutputs, ExhaustedRetryRecovery
-├── permissions.py   # Permissions rules & terminal [y/a/N] approval prompt
+├── permissions.py   # Permissions rules, approval scopes, terminal [y/s/t/n/d] prompts
 ├── agent.py         # 4-tool Agent assembly + capability stack
-├── display.py       # Flicker-free streaming text & thinking spinner display
-└── cli.py           # REPL, slash commands (/usage, /settings, ...), single-shot runner
+├── display.py       # Headless Rich streaming display, diffs, and approval cards
+├── tui.py           # Full-screen prompt-toolkit app, approvals, slash commands, @ files
+├── tui_theme.py     # Flat pi-inspired palette and prompt-toolkit style map
+├── tui_transcript.py # Structured transcript entries, wrapping, and collapsible rendering
+└── cli.py           # CLI flags, single-shot runner, and headless REPL fallback
 ```
+
+See [TUI_UI_IMPROVEMENT.md](TUI_UI_IMPROVEMENT.md) for the pi-parity gap analysis and remaining roadmap, and [TUI_PLAN.md](TUI_PLAN.md) / [TUI_TASKS.md](TUI_TASKS.md) for the historical Pax-inspired plan.
 
 ## Extending with Plugins
 

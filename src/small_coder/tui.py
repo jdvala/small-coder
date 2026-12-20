@@ -1,0 +1,1429 @@
+"""Full-screen prompt-toolkit TUI with a fixed editor/footer and scrollable transcript."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import AsyncIterable, Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+from prompt_toolkit import Application
+from prompt_toolkit.application.current import get_app
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition, has_focus
+from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.history import FileHistory, History
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    Dimension,
+    Float,
+    FloatContainer,
+    FormattedTextControl,
+    HSplit,
+    Layout,
+    UIContent,
+    UIControl,
+    Window,
+)
+from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.utils import get_cwidth
+from prompt_toolkit.widgets import TextArea
+from pydantic_ai import Agent, CancellationToken, RunCancelled
+from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded, UserError
+from pydantic_ai.messages import (
+    AgentStreamEvent,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    ModelMessage,
+    ModelResponseRejectedEvent,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
+    ToolCallPart,
+    ToolReturnPart,
+)
+from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_ai.workspaces import WorkspaceRef
+from pydantic_ai_harness.file_system import (
+    FileChangeRequestedEvent,
+    FileEditedEvent,
+    FileWrittenEvent,
+)
+from pydantic_ai_harness.permissions import RememberedApproval
+from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
+from rich.console import Console
+
+from small_coder import __version__
+from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.display import format_tool_args, format_usage_summary
+from small_coder.permissions import (
+    ApprovalOutcome,
+    ApprovalPromptInfo,
+    PermissionSessionState,
+    PromptApprover,
+)
+from small_coder.plugins import PluginError
+from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
+from small_coder.tui_theme import build_tui_style
+from small_coder.tui_transcript import (
+    StyledLine,
+    TranscriptState,
+    wrap_styled_lines,
+)
+
+if TYPE_CHECKING:
+    from prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
+
+TUI_STYLE = build_tui_style()
+
+_ESCAPE_FLUSH_SECONDS = 0.05
+_EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
+_SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+_HELP_TEXT = (
+    "Commands: /help · /tools · /settings · /usage · /clear · "
+    "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
+)
+_SHORTCUTS_TEXT = (
+    "Enter send · Ctrl+J newline · / commands · Esc stop · Ctrl+O output · Ctrl+T thinking"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SlashCommand:
+    """Metadata for one interactive slash command."""
+
+    name: str
+    args_hint: str = ""
+    description: str = ""
+
+
+SLASH_COMMANDS: tuple[SlashCommand, ...] = (
+    SlashCommand("/help", "", "Show commands and keyboard shortcuts"),
+    SlashCommand("/tools", "", "Show active core and plugin tools"),
+    SlashCommand("/settings", "", "Show model, sandbox, and permission config"),
+    SlashCommand(
+        "/permissions",
+        "<strict|read-only|auto|full>",
+        "Switch permission mode for this session",
+    ),
+    SlashCommand("/diffs", "", "Show recorded file diffs"),
+    SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
+    SlashCommand("/usage", "", "Show cumulative token usage and context %"),
+    SlashCommand("/clear", "", "Clear conversation history and transcript"),
+    SlashCommand("/exit", "", "Exit small-coder"),
+)
+
+_SUBCOMMAND_CHOICES: dict[str, tuple[str, ...]] = {
+    "/permissions": ("strict", "read-only", "auto", "full"),
+}
+
+_FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@]*)$")
+_IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        "dist",
+        "build",
+    }
+)
+_MAX_PROJECT_FILES = 2000
+_MAX_FILE_SUGGESTIONS = 50
+
+_PERMISSION_MODES: dict[str, tuple[str, bool]] = {
+    "strict": ("read-only", True),
+    "read-only": ("read-only", False),
+    "auto": ("auto", False),
+    "full": ("full", False),
+}
+
+
+class SlashCommandCompleter(Completer):
+    """Responsive slash-command and subcommand completer with inline descriptions."""
+
+    def __init__(self, commands: Sequence[SlashCommand] = SLASH_COMMANDS) -> None:
+        self._commands = tuple(commands)
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        _ = complete_event
+        text = document.text_before_cursor
+        if "\n" in text or not text.lstrip().startswith("/"):
+            return
+
+        stripped = text.lstrip()
+        if " " not in stripped:
+            prefix = stripped.lower()
+            for cmd in self._commands:
+                if cmd.name.startswith(prefix):
+                    label = f"{cmd.name} {cmd.args_hint}".strip()
+                    yield Completion(
+                        cmd.name,
+                        start_position=-len(stripped),
+                        display=label,
+                        display_meta=cmd.description,
+                    )
+            return
+
+        head, _, rest = stripped.partition(" ")
+        sub_prefix = rest.lstrip()
+        if " " in sub_prefix:
+            return
+        for choice in _SUBCOMMAND_CHOICES.get(head.lower(), ()):
+            if choice.startswith(sub_prefix.lower()):
+                yield Completion(choice, start_position=-len(sub_prefix), display=choice)
+
+
+def _fuzzy_match(query: str, candidate: str) -> bool:
+    if not query or query in candidate:
+        return True
+    remaining = iter(candidate)
+    return all(char in remaining for char in query)
+
+
+def list_project_files(root: Path, *, limit: int = _MAX_PROJECT_FILES) -> list[str]:
+    """List project-relative files while skipping heavy hidden/cache directories."""
+    resolved = root.resolve()
+    if not resolved.exists():
+        return []
+    files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(resolved):
+        dirnames[:] = sorted(
+            name for name in dirnames if name not in _IGNORED_DIRS and not name.startswith(".")
+        )
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            files.append((Path(dirpath) / name).relative_to(resolved).as_posix())
+            if len(files) >= limit:
+                return files
+    return files
+
+
+class FileReferenceCompleter(Completer):
+    """Fuzzy `@path` file reference completer inserted as plain paths."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._cache_root: Path | None = None
+        self._files: list[str] = []
+
+    def _files_for_root(self) -> list[str]:
+        resolved = self._root.resolve()
+        if resolved != self._cache_root:
+            self._cache_root = resolved
+            self._files = list_project_files(resolved)
+        return self._files
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        _ = complete_event
+        before = document.text_before_cursor
+        match = _FILE_REF_RE.search(before)
+        if match is None:
+            return
+        query = match.group(1).lower()
+        ranked: list[tuple[int, int, str]] = []
+        for path in self._files_for_root():
+            lower = path.lower()
+            if not _fuzzy_match(query, lower):
+                continue
+            rank = 0 if lower.startswith(query) else (1 if query in lower else 2)
+            ranked.append((rank, len(path), path))
+        ranked.sort()
+        start = -(len(match.group(1)) + 1)
+        for _, _, path in ranked[:_MAX_FILE_SUGGESTIONS]:
+            yield Completion(path, start_position=start, display=path, display_meta="file")
+
+
+class PromptCompleter(Completer):
+    """Combine slash command and `@file` reference completions."""
+
+    def __init__(self, working_dir: Path) -> None:
+        self._slash = SlashCommandCompleter()
+        self._files = FileReferenceCompleter(working_dir)
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        yield from self._slash.get_completions(document, complete_event)
+        yield from self._files.get_completions(document, complete_event)
+
+
+def format_sandbox_label(settings: SandboxSettings, ref: WorkspaceRef | None) -> str:
+    """Format a compact sandbox label including active container ID when attached."""
+    if ref is None:
+        if settings.backend == "local":
+            name = settings.working_dir.name or str(settings.working_dir)
+            return f"local:{name}"
+        return f"{settings.backend}:lazy"
+    if ref.provider == "local":
+        name = Path(ref.id).name or ref.id
+        return f"local:{name}"
+    short_id = ref.id.removeprefix("pydantic-ai-")
+    if len(short_id) > 10:
+        short_id = short_id[:10]
+    return f"{ref.provider}:{short_id}"
+
+
+@dataclass
+class SessionStatusState:
+    """Mutable session metrics displayed in the fixed footer."""
+
+    settings: AppSettings
+    session_usage: RunUsage = field(default_factory=RunUsage)
+    active_workspace_ref: WorkspaceRef | None = None
+    last_context_tokens: int = 0
+    last_turn_summary: str = ""
+
+
+def format_footer_line(
+    state: SessionStatusState,
+    *,
+    width: int,
+    scrolled: bool = False,
+) -> str:
+    """Build the width-aware metadata footer line."""
+    perm = permission_mode_label(state.settings.permissions)
+    sandbox = format_sandbox_label(state.settings.sandbox, state.active_workspace_ref)
+    window = max(1, state.settings.agent.context_window)
+    ctx_pct = min(100, round((state.last_context_tokens / window) * 100))
+    cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
+    scroll = " · ↑ scrolled" if scrolled else ""
+    usage = state.session_usage
+    totals = f"↑{usage.input_tokens} ↓{usage.output_tokens}"
+    full = (
+        f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
+        f"ctx {ctx_pct}% · {totals}{scroll}"
+    )
+    if len(full) <= width:
+        return full
+    compact = f" {cwd} · {state.settings.agent.model} · {perm} · ctx {ctx_pct}% · {totals}{scroll}"
+    if len(compact) <= width:
+        return compact
+    return compact[: max(1, width)]
+
+
+def format_footer_lines(
+    state: SessionStatusState,
+    *,
+    width: int,
+    scrolled: bool = False,
+) -> tuple[str, str]:
+    """Build the two-line footer: session metadata plus last turn usage or hints."""
+    meta = format_footer_line(state, width=width, scrolled=scrolled)
+    usage_line = f" {state.last_turn_summary}" if state.last_turn_summary else f" {_SHORTCUTS_TEXT}"
+    if len(usage_line) > width:
+        usage_line = usage_line[: max(1, width)]
+    return meta, usage_line
+
+
+def format_status_bar_lines(state: SessionStatusState, *, width: int) -> tuple[str, str]:
+    """Backward-compatible two-line status summary for tests and narrow terminals."""
+    return format_footer_lines(state, width=width)
+
+
+def _approval_choice_for_key(key: str, *, person_only: bool) -> ApprovalOutcome | None:
+    lower = key.lower()
+    if key in (Keys.ControlM, Keys.ControlJ, Keys.Enter, "\r", "\n") or lower == "y":
+        return ApprovalOutcome(approved=True, scope="once")
+    if key in (Keys.Escape, Keys.ControlC) or lower == "n":
+        return ApprovalOutcome(approved=False, reason="Denied by user.")
+    if lower == "s" and not person_only:
+        return ApprovalOutcome(approved=True, scope="target")
+    if lower == "t" and not person_only:
+        return ApprovalOutcome(approved=True, scope="tool")
+    return None
+
+
+def _extract_exit_code(tool_name: str, outcome: str, content: str) -> int | None:
+    if tool_name != "run_command":
+        return None
+    match = _EXIT_CODE_RE.search(content)
+    if match is not None:
+        return int(match.group(1))
+    return 0 if outcome == "success" else 1
+
+
+def _error_text(exc: Exception, settings: AppSettings) -> str:
+    msg = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, ModelAPIError) and (
+        settings.agent.base_url or settings.agent.model.startswith("ollama:")
+    ):
+        endpoint = settings.agent.base_url or "http://localhost:11434/v1"
+        return f"{msg}\nHint: check that your model server is running at {endpoint}."
+    return msg
+
+
+class TranscriptControl(UIControl):
+    """Renders a wrapped transcript viewport with tail-following and scrollback."""
+
+    def __init__(
+        self,
+        transcript: TranscriptState,
+        *,
+        on_change: Callable[[], None] | None = None,
+        on_copy: Callable[[str], None] | None = None,
+    ) -> None:
+        self.transcript = transcript
+        self.follow = True
+        self.scroll_offset = 0
+        self._on_change = on_change
+        self._on_copy = on_copy
+        self._dirty = True
+        self._cache_width = 0
+        self._wrapped: list[StyledLine] = []
+        self._line_sources: list[int | None] = []
+        self._last_height = 10
+        self._visible_start = 0
+        self._visible_width = 80
+        self._selection_anchor: tuple[int, int] | None = None
+        self._selection_focus: tuple[int, int] | None = None
+        self._selecting = False
+        self._dragged = False
+
+    def invalidate(self) -> None:
+        self._dirty = True
+
+    def _lines_for_width(self, width: int) -> list[StyledLine]:
+        if self._dirty or width != self._cache_width:
+            wrapped: list[StyledLine] = []
+            sources: list[int | None] = []
+            for source, line in self.transcript.render_lines_with_sources():
+                for row in wrap_styled_lines([line], max(1, width)):
+                    wrapped.append(row)
+                    sources.append(source)
+            self._wrapped = wrapped
+            self._line_sources = sources
+            self._cache_width = width
+            self._dirty = False
+        return self._wrapped
+
+    def create_content(self, width: int, height: int) -> UIContent:
+        self._last_height = max(1, height)
+        wrapped = self._lines_for_width(width)
+        if self.follow:
+            start = max(0, len(wrapped) - height)
+        else:
+            max_start = max(0, len(wrapped) - height)
+            start = max(0, max_start - self.scroll_offset)
+        self._visible_start = start
+        self._visible_width = width
+
+        def get_line(index: int) -> StyleAndTextTuples:
+            target = start + index
+            if not (0 <= target < len(wrapped)):
+                return []
+            line = wrapped[target]
+            bounds = self._selection_bounds()
+            if bounds is None:
+                return cast(StyleAndTextTuples, line)
+            (start_line, start_char), (end_line, end_char) = bounds
+            if not (start_line <= target <= end_line):
+                return cast(StyleAndTextTuples, line)
+            text = _line_text(line)
+            left = start_char if target == start_line else 0
+            right = end_char if target == end_line else len(text)
+            return cast(StyleAndTextTuples, _highlight_line(line, left, right))
+
+        return UIContent(
+            get_line=get_line,
+            line_count=min(height, max(0, len(wrapped) - start)),
+            show_cursor=False,
+        )
+
+    def scroll_up(self, lines: int) -> None:
+        self._dirty = self._dirty or not self._wrapped
+        total = len(self._wrapped)
+        max_offset = max(0, total - self._last_height)
+        self.follow = False
+        self.scroll_offset = min(max_offset, self.scroll_offset + lines)
+
+    def scroll_down(self, lines: int) -> None:
+        self.scroll_offset = max(0, self.scroll_offset - lines)
+        if self.scroll_offset == 0:
+            self.follow = True
+
+    def scroll_to_bottom(self) -> None:
+        self.follow = True
+        self.scroll_offset = 0
+
+    def _entry_index_at(self, event: MouseEvent) -> int | None:
+        line_index = self._visible_start + event.position.y
+        if line_index < 0 or line_index >= len(self._line_sources):
+            return None
+        return self._line_sources[line_index]
+
+    def _position_at(self, event: MouseEvent) -> tuple[int, int] | None:
+        line_index = self._visible_start + event.position.y
+        if line_index < 0 or line_index >= len(self._wrapped):
+            return None
+        text = _line_text(self._wrapped[line_index])
+        return line_index, _visible_to_char_index(text, event.position.x)
+
+    def _selection_bounds(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        if self._selection_anchor is None or self._selection_focus is None:
+            return None
+        start, end = self._selection_anchor, self._selection_focus
+        if start == end:
+            return None
+        return (start, end) if start < end else (end, start)
+
+    def selected_text(self) -> str:
+        bounds = self._selection_bounds()
+        if bounds is None:
+            return ""
+        (start_line, start_char), (end_line, end_char) = bounds
+        parts: list[str] = []
+        for index in range(start_line, min(end_line + 1, len(self._wrapped))):
+            text = _line_text(self._wrapped[index])
+            left = start_char if index == start_line else 0
+            right = end_char if index == end_line else len(text)
+            parts.append(text[left:right])
+        return "\n".join(parts)
+
+    def _clear_selection(self) -> None:
+        self._selection_anchor = None
+        self._selection_focus = None
+        self._selecting = False
+        self._dragged = False
+
+    def _finish_click(self, event: MouseEvent) -> None:
+        entry_index = self._entry_index_at(event)
+        if entry_index is None:
+            return
+        if self.transcript.toggle_entry(entry_index) is not None:
+            self.invalidate()
+            if self._on_change is not None:
+                self._on_change()
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
+        if mouse_event.event_type is MouseEventType.SCROLL_UP:
+            self.scroll_up(3)
+            return None
+        if mouse_event.event_type is MouseEventType.SCROLL_DOWN:
+            self.scroll_down(3)
+            return None
+        position = self._position_at(mouse_event)
+        if mouse_event.event_type is MouseEventType.MOUSE_DOWN:
+            if mouse_event.button is not MouseButton.LEFT or position is None:
+                return NotImplemented
+            self._selection_anchor = position
+            self._selection_focus = position
+            self._selecting = True
+            self._dragged = False
+            return None
+        if mouse_event.event_type is MouseEventType.MOUSE_MOVE:
+            if not self._selecting or position is None:
+                return NotImplemented
+            if position != self._selection_focus:
+                self._dragged = True
+            self._selection_focus = position
+            return None
+        if mouse_event.event_type is MouseEventType.MOUSE_UP and self._selecting:
+            if position is not None:
+                self._selection_focus = position
+            self._selecting = False
+            if self._dragged:
+                text = self.selected_text()
+                if text and self._on_copy is not None:
+                    self._on_copy(text)
+            else:
+                self._clear_selection()
+                self._finish_click(mouse_event)
+            return None
+        return NotImplemented
+
+
+@dataclass
+class PendingApproval:
+    """In-flight permission prompt rendered inline above the editor."""
+
+    info: ApprovalPromptInfo
+    future: asyncio.Future[ApprovalOutcome]
+
+
+class TranscriptStreamDisplay:
+    """Translate pydantic-ai streaming events into structured transcript entries."""
+
+    def __init__(self, transcript: TranscriptState, on_change: Callable[[], None]) -> None:
+        self.transcript = transcript
+        self._on_change = on_change
+        self._call_titles: dict[str, str] = {}
+        self._pending_write_diffs: dict[str, tuple[str, str, bool]] = {}
+        self._command_buffers: dict[str, list[str]] = {}
+        self._reported_commands: set[str] = set()
+
+    def _changed(self) -> None:
+        self._on_change()
+
+    def on_thinking(self, delta: str) -> None:
+        self.transcript.add_thinking_delta(delta)
+        self._changed()
+
+    def on_text(self, delta: str) -> None:
+        self.transcript.add_assistant_delta(delta)
+        self._changed()
+
+    def on_rejected(self) -> None:
+        self.transcript.add_notice("Guard triggered — retrying...", tone="info")
+        self._changed()
+
+    def on_tool_call(self, part: ToolCallPart) -> None:
+        summary = format_tool_args(part)
+        self._call_titles[part.tool_call_id] = f"{part.tool_name} {summary}".strip()
+        self.transcript.add_tool_call(part.tool_name, summary, call_id=part.tool_call_id)
+        self._changed()
+
+    def on_file_change_requested(self, event: FileChangeRequestedEvent) -> None:
+        if event.operation == "write" and event.diff and event.tool_call_id:
+            self._pending_write_diffs[event.tool_call_id] = (
+                event.path,
+                event.diff,
+                event.truncated,
+            )
+
+    def on_file_edited(self, event: FileEditedEvent) -> None:
+        if event.tool_call_id:
+            self._pending_write_diffs.pop(event.tool_call_id, None)
+        self.transcript.add_diff(event.path, event.diff, truncated=event.truncated)
+        self._changed()
+
+    def on_file_written(self, event: FileWrittenEvent) -> None:
+        if isinstance(event, FileEditedEvent):
+            self.on_file_edited(event)
+            return
+        if not event.tool_call_id:
+            return
+        pending = self._pending_write_diffs.pop(event.tool_call_id, None)
+        if pending is None:
+            return
+        path, diff, truncated = pending
+        self.transcript.add_diff(path, diff, truncated=truncated)
+        self._changed()
+
+    def on_command_output(self, event: CommandOutputEvent) -> None:
+        if event.tool_call_id and event.text:
+            self._command_buffers.setdefault(event.tool_call_id, []).append(event.text)
+
+    def on_command_finished(self, event: CommandFinishedEvent) -> None:
+        call_id = event.tool_call_id or ""
+        content = "".join(self._command_buffers.pop(call_id, []))
+        title = self._call_titles.get(call_id, event.tool_name or "shell")
+        lines = event.line_count if event.line_count is not None else len(content.splitlines())
+        self.transcript.add_tool_result(
+            title,
+            content,
+            tool_name=event.tool_name or "run_command",
+            exit_code=event.exit_code,
+            line_count=lines,
+            ok=event.exit_code in (None, 0),
+            call_id=call_id,
+        )
+        self._reported_commands.add(call_id)
+        self._changed()
+
+    def on_tool_result(self, part: ToolReturnPart) -> None:
+        if part.tool_call_id in self._reported_commands:
+            return
+        text = part.model_response_str(wrap_if_error=False)
+        exit_code = _extract_exit_code(part.tool_name, part.outcome, text)
+        title = self._call_titles.get(part.tool_call_id, part.tool_name)
+        ok = part.outcome == "success" and exit_code in (None, 0)
+        self.transcript.add_tool_result(
+            title,
+            text,
+            tool_name=part.tool_name,
+            exit_code=exit_code,
+            line_count=len(text.splitlines()),
+            ok=ok,
+            call_id=part.tool_call_id,
+        )
+        self._changed()
+
+
+def _dispatch_stream_event(display: TranscriptStreamDisplay, event: AgentStreamEvent) -> None:
+    if isinstance(event, PartStartEvent):
+        if isinstance(event.part, ThinkingPart):
+            display.on_thinking(event.part.content)
+        elif isinstance(event.part, TextPart) and event.part.content:
+            display.on_text(event.part.content)
+    elif isinstance(event, PartDeltaEvent):
+        if isinstance(event.delta, ThinkingPartDelta):
+            display.on_thinking(event.delta.content_delta or "")
+        elif isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
+            display.on_text(event.delta.content_delta)
+    elif isinstance(event, ModelResponseRejectedEvent):
+        display.on_rejected()
+    elif isinstance(event, FunctionToolCallEvent):
+        display.on_tool_call(event.part)
+    elif isinstance(event, FileChangeRequestedEvent):
+        display.on_file_change_requested(event)
+    elif isinstance(event, FileEditedEvent):
+        display.on_file_edited(event)
+    elif isinstance(event, FileWrittenEvent):
+        display.on_file_written(event)
+    elif isinstance(event, CommandOutputEvent):
+        display.on_command_output(event)
+    elif isinstance(event, CommandFinishedEvent):
+        display.on_command_finished(event)
+    elif isinstance(event, FunctionToolResultEvent):
+        display.on_tool_result(event.part)
+
+
+def _text_fragment(style: str, text: str) -> tuple[str, str]:
+    return (f"class:{style}", text)
+
+
+def _copy_to_clipboard(text: str) -> None:
+    """Copy text using the system clipboard with an OSC 52 fallback."""
+    if not text:
+        return
+    for command in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(command[0]) is None:
+            continue
+        with contextlib.suppress(Exception):
+            subprocess.run(command, input=text.encode("utf-8"), check=False, timeout=2)
+            return
+    with contextlib.suppress(Exception):
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        output = get_app().output
+        output.write_raw(f"\x1b]52;c;{payload}\x07")
+        output.flush()
+
+
+def _visible_to_char_index(text: str, visual_x: int) -> int:
+    """Translate a screen column into a character index within `text`."""
+    if visual_x <= 0:
+        return 0
+    used = 0
+    for index, char in enumerate(text):
+        width = max(1, get_cwidth(char))
+        if used + width > visual_x:
+            return index
+        used += width
+    return len(text)
+
+
+def _line_text(line: StyledLine) -> str:
+    return "".join(text for _, text in line)
+
+
+def _highlight_line(line: StyledLine, start: int, end: int) -> StyledLine:
+    """Apply the selection style to character columns [start, end) of a line."""
+    highlighted: StyledLine = []
+    cursor = 0
+    for style, text in line:
+        for char in text:
+            next_cursor = cursor + 1
+            target_style = (
+                "class:transcript.selected" if cursor < end and next_cursor > start else style
+            )
+            if highlighted and highlighted[-1][0] == target_style:
+                highlighted[-1] = (target_style, highlighted[-1][1] + char)
+            else:
+                highlighted.append((target_style, char))
+            cursor = next_cursor
+    return highlighted
+
+
+def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
+    tool = info.call.tool_name
+    subject = " ".join(info.subject.splitlines()).strip()
+    if len(subject) > 64:
+        subject = f"{subject[:61]}..."
+    fragments: StyleAndTextTuples = [
+        _text_fragment("approval.border", " ▎ "),
+        _text_fragment("approval.title", f"{'Protected' if info.person_only else 'Allow'}  {tool}"),
+        _text_fragment("approval.subject", f"  {subject}"),
+    ]
+    if info.person_only:
+        fragments.append(_text_fragment("approval.badge", "  (person only)"))
+    return fragments
+
+
+def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
+    tool = info.call.tool_name
+    fragments: StyleAndTextTuples = [
+        _text_fragment("approval.border", " ▎ "),
+        _text_fragment("approval.key.primary", " Enter/y "),
+        _text_fragment("approval.hint", " Allow   "),
+    ]
+    if not info.person_only:
+        fragments.extend(
+            [
+                _text_fragment("approval.key", " s "),
+                _text_fragment("approval.hint", " This target   "),
+                _text_fragment("approval.key", " t "),
+                _text_fragment("approval.hint", f" All {tool}   "),
+            ]
+        )
+    fragments.extend(
+        [
+            _text_fragment("approval.key.danger", " Esc/n "),
+            _text_fragment("approval.hint", " Deny   "),
+            _text_fragment("approval.key", " d "),
+            _text_fragment("approval.hint", " Reason"),
+        ]
+    )
+    return fragments
+
+
+class FullScreenTUI:
+    """Owns one full-screen prompt-toolkit Application for an interactive session."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        history_path: Path | None = None,
+        history: History | None = None,
+        permission_state: PermissionSessionState | None = None,
+        remembered: set[RememberedApproval] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.permission_state = permission_state or PermissionSessionState()
+        self.remembered: set[RememberedApproval] = remembered if remembered is not None else set()
+        self.transcript = TranscriptState()
+        self.status = SessionStatusState(settings=settings)
+        self.history: list[ModelMessage] = []
+        self.agent: Agent[Any, str] | None = None
+        self.limits: UsageLimits = build_usage_limits(settings.harness)
+        self.approver: PromptApprover = self._make_approver()
+        self._pending_approval: PendingApproval | None = None
+        self._deny_reason_mode = False
+        self._busy = False
+        self._turn_task: asyncio.Task[None] | None = None
+        self._cancel_requested = False
+        self._should_exit = False
+        self._current_token: CancellationToken | None = None
+        self._spinner_index = 0
+        self._spinner_task: asyncio.Task[None] | None = None
+        self._queue: list[str] = []
+        self._last_ctrl_c = 0.0
+        self._history_path = history_path
+        self._history: History = history or self._make_history(history_path)
+        self.transcript_control = TranscriptControl(
+            self.transcript,
+            on_change=self._refresh,
+            on_copy=self._copy_selection,
+        )
+        self._build_widgets()
+        self.app = self._build_app()
+        self._add_welcome()
+
+    def _make_history(self, history_path: Path | None) -> History:
+        resolved = history_path or (Path.home() / ".config" / "small-coder" / "history.txt")
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        return FileHistory(str(resolved))
+
+    def _add_welcome(self) -> None:
+        self.transcript.add_notice(
+            f"small-coder v{__version__} · {_HELP_TEXT}",
+            tone="dim",
+        )
+        self.transcript.add_notice(_SHORTCUTS_TEXT, tone="dim")
+
+    def _build_widgets(self) -> None:
+        self.editor = TextArea(
+            multiline=True,
+            completer=PromptCompleter(self.settings.sandbox.working_dir),
+            complete_while_typing=True,
+            history=self._history,
+            accept_handler=self._on_accept,
+            prompt="❯ ",
+            wrap_lines=True,
+            height=Dimension.exact(3),
+            style="class:editor",
+        )
+        self.approval_control = FormattedTextControl(
+            self._approval_fragments_for_control,
+            focusable=True,
+            show_cursor=False,
+        )
+        self.approval_content_window = Window(
+            self.approval_control,
+            wrap_lines=False,
+            height=Dimension.exact(1),
+            dont_extend_height=True,
+            style="class:approval",
+        )
+        self.approval_hint_window = Window(
+            FormattedTextControl(self._approval_hint_for_control),
+            wrap_lines=False,
+            height=Dimension.exact(1),
+            dont_extend_height=True,
+            style="class:approval.hint",
+        )
+        self.approval_panel = HSplit([self.approval_content_window, self.approval_hint_window])
+        self.header_window = Window(
+            FormattedTextControl(self._header_fragments),
+            height=1,
+            style="class:header",
+        )
+        self.header_rule_window = Window(
+            height=1,
+            char="─",
+            style="class:header.rule",
+        )
+        self.transcript_window = Window(
+            self.transcript_control,
+            height=Dimension(weight=1),
+            style="class:transcript",
+        )
+        self.editor_top_rule = Window(
+            FormattedTextControl(self._editor_top_rule_fragments),
+            height=1,
+            style="class:editor.rule",
+        )
+        self.editor_bottom_rule = Window(height=1, char="─", style="class:editor.rule")
+        self.editor_container = HSplit([self.editor_top_rule, self.editor, self.editor_bottom_rule])
+        self.footer_window = Window(
+            FormattedTextControl(self._footer_fragments),
+            height=2,
+            style="class:footer",
+        )
+        self.layout = Layout(
+            HSplit(
+                [
+                    self.header_window,
+                    self.header_rule_window,
+                    self.transcript_window,
+                    ConditionalContainer(
+                        content=self.approval_panel,
+                        filter=Condition(lambda: self._pending_approval is not None),
+                    ),
+                    FloatContainer(
+                        content=self.editor_container,
+                        floats=[
+                            Float(
+                                xcursor=True,
+                                ycursor=True,
+                                transparent=True,
+                                content=CompletionsMenu(
+                                    max_height=10,
+                                    scroll_offset=1,
+                                    extra_filter=has_focus(self.editor.buffer),
+                                ),
+                            )
+                        ],
+                    ),
+                    self.footer_window,
+                ]
+            ),
+            focused_element=self.editor.window,
+        )
+
+    def _approval_fragments_for_control(self) -> StyleAndTextTuples:
+        if self._pending_approval is None:
+            return []
+        return _approval_fragments(self._pending_approval.info)
+
+    def _approval_hint_for_control(self) -> StyleAndTextTuples:
+        if self._pending_approval is None:
+            return []
+        return _approval_hint_fragments(self._pending_approval.info)
+
+    def _term_width(self) -> int:
+        try:
+            return get_app().output.get_size().columns
+        except Exception:
+            return shutil.get_terminal_size((100, 24)).columns
+
+    def _header_fragments(self) -> StyleAndTextTuples:
+        left: StyleAndTextTuples = [
+            _text_fragment("header.accent", " ✦ "),
+            _text_fragment("header", "small-coder"),
+            _text_fragment("header.dim", f"  v{__version__}"),
+        ]
+        cwd = self.settings.sandbox.working_dir.name or str(self.settings.sandbox.working_dir)
+        if len(cwd) > 20:
+            cwd = f"{cwd[:17]}..."
+        perm = permission_mode_label(self.settings.permissions)
+        perm_style = "header.badge.warn" if perm == "full" else "header.badge"
+        model = self.settings.agent.model
+        right: StyleAndTextTuples = [
+            _text_fragment("header.muted", cwd),
+            _text_fragment("header.dim", " · "),
+            _text_fragment("header.model", model),
+            _text_fragment("header.dim", "  "),
+            _text_fragment(perm_style, f" {perm} "),
+            _text_fragment("header.dim", " "),
+        ]
+        left_width = sum(get_cwidth(part[1]) for part in left)
+        right_width = sum(get_cwidth(part[1]) for part in right)
+        gap = self._term_width() - left_width - right_width
+        if gap < 2:
+            compact_right: StyleAndTextTuples = [
+                _text_fragment(perm_style, f" {perm} "),
+                _text_fragment("header.dim", " "),
+            ]
+            compact_gap = (
+                self._term_width() - left_width - sum(get_cwidth(part[1]) for part in compact_right)
+            )
+            if compact_gap < 2:
+                return left
+            return [*left, _text_fragment("header.dim", " " * compact_gap), *compact_right]
+        return [*left, _text_fragment("header.dim", " " * gap), *right]
+
+    def _editor_top_rule_fragments(self) -> StyleAndTextTuples:
+        width = max(10, self._term_width())
+        if not self._busy:
+            return [_text_fragment("editor.rule", "─" * width)]
+        left_rule = "───"
+        status = f" {_SPINNER_FRAMES[self._spinner_index]} working "
+        right_width = max(1, width - len(left_rule) - len(status))
+        return [
+            _text_fragment("editor.rule", left_rule),
+            _text_fragment("editor.status", status),
+            _text_fragment("editor.rule", "─" * right_width),
+        ]
+
+    def _footer_fragments(self) -> StyleAndTextTuples:
+        width = max(20, self._term_width())
+        meta, usage = format_footer_lines(
+            self.status,
+            width=width,
+            scrolled=not self.transcript_control.follow,
+        )
+        return [
+            _text_fragment("footer", meta),
+            _text_fragment("footer.dim", "\n" + usage),
+        ]
+
+    def _build_app(self) -> Application[str]:
+        return Application(
+            layout=self.layout,
+            key_bindings=self._build_key_bindings(),
+            style=TUI_STYLE,
+            full_screen=True,
+            mouse_support=True,
+        )
+
+    def _build_key_bindings(self) -> KeyBindings:
+        kb = KeyBindings()
+        approval_active = Condition(
+            lambda: self._pending_approval is not None and not self._deny_reason_mode
+        )
+        editor_focus = has_focus(self.editor.buffer) & ~approval_active
+        approval_focus = approval_active
+
+        @kb.add("enter", filter=editor_focus)
+        def _submit(event: KeyPressEvent) -> None:
+            event.current_buffer.validate_and_handle()
+
+        @kb.add("c-j", filter=editor_focus)
+        def _newline(event: KeyPressEvent) -> None:
+            event.current_buffer.insert_text("\n")
+
+        @kb.add("c-o")
+        def _toggle_outputs(_event: KeyPressEvent) -> None:
+            self.transcript.toggle_tool_outputs()
+            self._refresh()
+
+        @kb.add("c-t")
+        def _toggle_thinking(_event: KeyPressEvent) -> None:
+            self.transcript.toggle_thinking()
+            self._refresh()
+
+        @kb.add("pageup")
+        def _scroll_up(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_up(10)
+            self._refresh()
+
+        @kb.add("pagedown")
+        def _scroll_down(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_down(10)
+            self._refresh()
+
+        @kb.add(Keys.ScrollUp)
+        def _wheel_up(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_up(3)
+            self._refresh()
+
+        @kb.add(Keys.ScrollDown)
+        def _wheel_down(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_down(3)
+            self._refresh()
+
+        @kb.add("c-home")
+        def _scroll_top(_event: KeyPressEvent) -> None:
+            self.transcript_control.follow = False
+            self.transcript_control.scroll_offset = max(
+                0, len(self.transcript_control._wrapped) - self.transcript_control._last_height
+            )
+            self._refresh()
+
+        @kb.add("c-end")
+        def _scroll_bottom(_event: KeyPressEvent) -> None:
+            self.transcript_control.scroll_to_bottom()
+            self._refresh()
+
+        @kb.add("escape")
+        def _escape(_event: KeyPressEvent) -> None:
+            if self._pending_approval is not None:
+                if self._deny_reason_mode:
+                    self._deny_reason_mode = False
+                self._resolve_approval(ApprovalOutcome(approved=False, reason="Denied by user."))
+                return
+            if self._busy:
+                self._cancel_turn()
+                return
+            if self.editor.buffer.text:
+                self.editor.buffer.reset()
+
+        @kb.add("c-c")
+        def _ctrl_c(_event: KeyPressEvent) -> None:
+            self._handle_ctrl_c()
+
+        @kb.add("c-d")
+        def _ctrl_d(_event: KeyPressEvent) -> None:
+            if not self.editor.buffer.text and self._pending_approval is None:
+                self._request_exit()
+
+        @kb.add("enter", filter=approval_focus)
+        @kb.add("y", filter=approval_focus)
+        @kb.add("s", filter=approval_focus)
+        @kb.add("t", filter=approval_focus)
+        @kb.add("n", filter=approval_focus)
+        def _approval_key(event: KeyPressEvent) -> None:
+            if self._pending_approval is None:
+                return
+            outcome = _approval_choice_for_key(
+                event.data, person_only=self._pending_approval.info.person_only
+            )
+            if outcome is not None:
+                self._resolve_approval(outcome)
+
+        @kb.add("d", filter=approval_focus)
+        def _approval_deny_reason(_event: KeyPressEvent) -> None:
+            if self._pending_approval is None:
+                return
+            self._deny_reason_mode = True
+            self.editor.buffer.reset()
+            self.transcript.add_notice("Deny reason — Enter submit · Esc cancel.", tone="dim")
+            self._refresh()
+            self.app.layout.focus(self.editor.buffer)
+
+        return kb
+
+    def _handle_ctrl_c(self) -> None:
+        if self.editor.buffer.text and self._pending_approval is None:
+            self.editor.buffer.reset()
+            self._last_ctrl_c = 0.0
+            self._refresh()
+            return
+        now = time.monotonic()
+        if now - self._last_ctrl_c <= 1.5:
+            self._request_exit()
+            return
+        self._last_ctrl_c = now
+        self.transcript.add_notice("Press Ctrl+C again to exit.", tone="dim")
+        self._refresh()
+
+    def _request_exit(self) -> None:
+        if self._busy:
+            self._should_exit = True
+            self._cancel_turn()
+            return
+        self.app.exit()
+
+    def _refresh(self) -> None:
+        self.transcript_control.invalidate()
+        with contextlib.suppress(Exception):
+            self.app.invalidate()
+
+    def _on_accept(self, buffer: Buffer) -> bool:
+        text = buffer.text.strip()
+        if self._deny_reason_mode:
+            self._deny_reason_mode = False
+            reason = text or "Denied by user."
+            self._resolve_approval(ApprovalOutcome(approved=False, reason=reason))
+            return False
+        if not text:
+            return False
+        if text.startswith("/"):
+            self._handle_slash(text)
+            return False
+        if self._busy:
+            self._queue.append(text)
+            self.transcript.add_notice(f"Queued: {text}", tone="dim")
+            self._refresh()
+            return False
+        self._start_turn(text)
+        return False
+
+    def _start_turn(self, prompt: str) -> None:
+        self.transcript.add_user(prompt)
+        self._busy = True
+        self._cancel_requested = False
+        self._current_token = CancellationToken()
+        self._start_spinner()
+        self._turn_task = asyncio.create_task(self._run_turn(prompt))
+        self._refresh()
+
+    def _start_spinner(self) -> None:
+        if self._spinner_task is not None and not self._spinner_task.done():
+            return
+        with contextlib.suppress(RuntimeError):
+            self._spinner_task = asyncio.create_task(self._spin())
+
+    def _stop_spinner(self) -> None:
+        task = self._spinner_task
+        self._spinner_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _spin(self) -> None:
+        try:
+            while self._busy:
+                self._spinner_index = (self._spinner_index + 1) % len(_SPINNER_FRAMES)
+                self._refresh()
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            pass
+
+    async def _run_turn(self, prompt: str) -> None:
+        agent = self.agent
+        if agent is None:
+            self.transcript.add_notice("No agent configured.", tone="error")
+            self._busy = False
+            self._stop_spinner()
+            self._refresh()
+            return
+        started = time.perf_counter()
+        token = self._current_token
+        try:
+            result = await agent.run(
+                prompt,
+                message_history=self.history or None,
+                usage_limits=self.limits,
+                cancellation_token=token,
+                event_stream_handler=self._stream_events,
+            )
+        except (RunCancelled, asyncio.CancelledError):
+            self.transcript.add_notice("Turn cancelled (Esc).", tone="ok")
+        except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
+            self.transcript.add_notice(_error_text(exc, self.settings), tone="error")
+        except Exception as exc:
+            self.transcript.add_notice(
+                f"Unexpected error: {type(exc).__name__}: {exc}", tone="error"
+            )
+        else:
+            elapsed = time.perf_counter() - started
+            self.status.session_usage.incr(result.usage)
+            usage = result.usage
+            self.status.last_context_tokens = usage.input_tokens
+            self.status.last_turn_summary = format_usage_summary(usage, elapsed)
+            self.history = list(result.all_messages())
+        finally:
+            self._finish_turn()
+
+    def _finish_turn(self) -> None:
+        self._busy = False
+        self._stop_spinner()
+        self._turn_task = None
+        self._current_token = None
+        if self._should_exit:
+            self._should_exit = False
+            self.transcript.seal_streaming()
+            self._refresh()
+            self.app.exit()
+            return
+        if self._cancel_requested:
+            self._cancel_requested = False
+            self._restore_queue_to_editor()
+        elif self._queue:
+            next_prompt = self._queue.pop(0)
+            self._start_turn(next_prompt)
+            return
+        self.transcript.seal_streaming()
+        self._refresh()
+
+    def _restore_queue_to_editor(self) -> None:
+        if not self._queue:
+            return
+        self.editor.buffer.text = "\n".join(self._queue)
+        self._queue.clear()
+        self.editor.buffer.cursor_position = len(self.editor.buffer.text)
+
+    def _cancel_turn(self) -> None:
+        self._cancel_requested = True
+        if self._current_token is not None:
+            self._current_token.cancel()
+        if self._turn_task is not None and not self._turn_task.done():
+            self._turn_task.cancel()
+
+    async def _stream_events(self, ctx: Any, events: AsyncIterable[AgentStreamEvent]) -> None:
+        _ = ctx
+        display = TranscriptStreamDisplay(self.transcript, self._refresh)
+        try:
+            async for event in events:
+                _dispatch_stream_event(display, event)
+        finally:
+            self.transcript.seal_streaming()
+            self._refresh()
+
+    def _on_workspace_ref(self, ref: WorkspaceRef) -> None:
+        self.status.active_workspace_ref = ref
+        self._refresh()
+
+    def _copy_selection(self, text: str) -> None:
+        _copy_to_clipboard(text)
+        self._refresh()
+
+    def _make_approver(self) -> PromptApprover:
+        async def approve(request: ApprovalPromptInfo) -> ApprovalOutcome:
+            loop = asyncio.get_running_loop()
+            pending = PendingApproval(info=request, future=loop.create_future())
+            self._pending_approval = pending
+            self._refresh()
+            with contextlib.suppress(Exception):
+                self.app.layout.focus(self.approval_control)
+            try:
+                return await pending.future
+            finally:
+                self._pending_approval = None
+                self._deny_reason_mode = False
+                self._refresh()
+                with contextlib.suppress(Exception):
+                    self.app.layout.focus(self.editor.buffer)
+
+        return approve
+
+    def _resolve_approval(self, outcome: ApprovalOutcome) -> None:
+        if self._pending_approval is None:
+            return
+        future = self._pending_approval.future
+        if not future.done():
+            future.set_result(outcome)
+        self._refresh()
+
+    def _handle_slash(self, text: str) -> None:
+        parts = text.strip().split(maxsplit=1)
+        cmd = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if cmd in ("/exit", "/quit"):
+            self._request_exit()
+            return
+        if cmd == "/help":
+            self.transcript.add_notice(_HELP_TEXT, tone="dim")
+        elif cmd == "/tools":
+            tools = ", ".join(sorted(CORE_TOOL_NAMES))
+            extra = " (plus plugin tools)" if self.settings.plugins.allow_extra_tools else ""
+            self.transcript.add_notice(f"{tools}{extra}", tone="dim")
+        elif cmd == "/settings":
+            self.transcript.add_notice(
+                f"model={self.settings.agent.model}  sandbox={self.settings.sandbox.backend}  "
+                f"permissions={permission_mode_label(self.settings.permissions)}  "
+                f"context_window={self.settings.agent.context_window}",
+                tone="dim",
+            )
+        elif cmd == "/usage":
+            summary = format_usage_summary(self.status.session_usage, 0.0)
+            self.transcript.add_notice(f"Session usage: {summary}", tone="dim")
+        elif cmd == "/clear":
+            self.history.clear()
+            self.transcript.clear()
+            self._add_welcome()
+        elif cmd == "/permissions":
+            self._set_permissions(arg)
+        elif cmd == "/expand":
+            expanded = self.transcript.toggle_tool_outputs()
+            state = "expanded" if expanded else "collapsed"
+            self.transcript.add_notice(f"Tool output {state}.", tone="dim")
+        elif cmd == "/diffs":
+            diffs = [entry for entry in self.transcript.entries if entry.kind == "diff"]
+            if not diffs:
+                self.transcript.add_notice("No file diffs recorded yet.", tone="dim")
+            else:
+                self.transcript.add_notice(
+                    f"{len(diffs)} diff(s) recorded · press Ctrl+O to expand/collapse.",
+                    tone="dim",
+                )
+        else:
+            self.transcript.add_notice(
+                f"Unknown command {cmd!r}. Type /help for commands.", tone="error"
+            )
+        self._refresh()
+
+    def _set_permissions(self, arg: str) -> None:
+        if arg not in _PERMISSION_MODES:
+            self.transcript.add_notice(
+                "Usage: /permissions <strict|read-only|auto|full>", tone="error"
+            )
+            return
+        mode, ask_every_tool = _PERMISSION_MODES[arg]
+        updated_perms = self.settings.permissions.model_copy(
+            update={"mode": mode, "ask_every_tool": ask_every_tool}
+        )
+        self.settings = self.settings.model_copy(update={"permissions": updated_perms})
+        self.status.settings = self.settings
+        self.agent = build_agent(
+            self.settings,
+            approver=self.approver,
+            remembered=self.remembered,
+            permission_state=self.permission_state,
+            on_workspace_ref=self._on_workspace_ref,
+        )
+        self.transcript.add_notice(f"Permission mode set to {arg}.", tone="dim")
+
+    async def run(self) -> None:
+        await self.app.run_async()
+
+
+async def run_fullscreen_repl(
+    settings: AppSettings,
+    *,
+    agent: Agent[Any, str] | None = None,
+    permission_state: PermissionSessionState | None = None,
+    remembered: set[RememberedApproval] | None = None,
+    history_path: Path | None = None,
+) -> None:
+    """Run an interactive full-screen TUI session until exit."""
+    tui = FullScreenTUI(
+        settings,
+        history_path=history_path,
+        permission_state=permission_state,
+        remembered=remembered,
+    )
+    if agent is None:
+        tui.agent = build_agent(
+            settings,
+            approver=tui.approver,
+            remembered=tui.remembered,
+            permission_state=tui.permission_state,
+            on_workspace_ref=tui._on_workspace_ref,
+        )
+    else:
+        tui.agent = agent
+    await tui.run()
+
+
+def should_use_fullscreen(console: Console) -> bool:
+    """Return True when the interactive full-screen TUI can safely own the terminal."""
+    return console.is_terminal and sys.stdin.isatty() and sys.stdout.isatty()

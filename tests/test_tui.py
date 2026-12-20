@@ -1,0 +1,479 @@
+"""Tests for the full-screen pi-inspired TUI helpers and interaction state."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.data_structures import Point
+from prompt_toolkit.document import Document
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import Dimension
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+from pydantic_ai.usage import RunUsage
+from pydantic_ai.workspaces import WorkspaceRef
+from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
+
+from small_coder.permissions import ApprovalPromptInfo
+from small_coder.settings import AppSettings, SandboxSettings
+from small_coder.tui import (
+    FileReferenceCompleter,
+    FullScreenTUI,
+    PromptCompleter,
+    SessionStatusState,
+    SlashCommandCompleter,
+    TranscriptControl,
+    TranscriptStreamDisplay,
+    _approval_choice_for_key,
+    _approval_fragments,
+    _approval_hint_fragments,
+    format_footer_line,
+    format_footer_lines,
+    format_sandbox_label,
+    list_project_files,
+)
+from small_coder.tui_transcript import TranscriptState
+
+
+def test_slash_completer_offers_commands_and_permission_choices() -> None:
+    completer = SlashCommandCompleter()
+    doc = Document("/perm")
+    completions = list(completer.get_completions(doc, CompleteEvent()))
+    assert [c.text for c in completions] == ["/permissions"]
+    assert completions[0].display_meta_text == "Switch permission mode for this session"
+
+    sub = list(completer.get_completions(Document("/permissions st"), CompleteEvent()))
+    assert [c.text for c in sub] == ["strict"]
+
+    sub_ro = list(completer.get_completions(Document("/permissions read"), CompleteEvent()))
+    assert [c.text for c in sub_ro] == ["read-only"]
+
+    assert list(completer.get_completions(Document("plain text"), CompleteEvent())) == []
+
+
+def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path, backend="local"),
+    )
+    assert format_sandbox_label(settings.sandbox, None) == f"local:{tmp_path.name}"
+    docker_settings = SandboxSettings(working_dir=tmp_path, backend="docker")
+    assert format_sandbox_label(docker_settings, None) == "docker:lazy"
+    ref = WorkspaceRef(provider="apple-container", id="pydantic-ai-abcdef1234567890")
+    assert format_sandbox_label(docker_settings, ref) == "apple-container:abcdef1234"
+
+    state = SessionStatusState(
+        settings=settings,
+        session_usage=RunUsage(input_tokens=120, output_tokens=30),
+        last_context_tokens=4096,
+    )
+    line = format_footer_line(state, width=120)
+    assert "ollama:qwen4" in line
+    assert "strict" in line
+    assert "ctx 12%" in line
+    assert "↑120 ↓30" in line
+
+    narrow = format_footer_line(state, width=24)
+    assert len(narrow) <= 24
+
+    scrolled = format_footer_line(state, width=120, scrolled=True)
+    assert "↑ scrolled" in scrolled
+
+    meta, hint = format_footer_lines(state, width=120)
+    assert meta == format_footer_line(state, width=120)
+    assert "Enter send" in hint
+
+    state.last_turn_summary = "1943 in · 42 out · 1 req · 9.0s (4.7 tok/s)"
+    _, usage = format_footer_lines(state, width=120)
+    assert usage.strip() == state.last_turn_summary
+    _, narrow_usage = format_footer_lines(state, width=20)
+    assert len(narrow_usage) <= 20
+
+
+def test_approval_key_choices_and_person_only_guard() -> None:
+    once = _approval_choice_for_key("y", person_only=False)
+    assert once is not None and once.approved and once.scope == "once"
+    assert _approval_choice_for_key(Keys.Enter, person_only=False) == once
+    target = _approval_choice_for_key("s", person_only=False)
+    assert target is not None and target.scope == "target"
+    tool = _approval_choice_for_key("t", person_only=False)
+    assert tool is not None and tool.scope == "tool"
+    denied = _approval_choice_for_key("n", person_only=False)
+    assert denied is not None and not denied.approved
+    assert _approval_choice_for_key("s", person_only=True) is None
+    assert _approval_choice_for_key("t", person_only=True) is None
+    assert _approval_choice_for_key("n", person_only=True) is not None
+
+
+def test_transcript_control_follows_tail_and_supports_scrollback() -> None:
+    transcript = TranscriptState()
+    transcript.add_user("one")
+    transcript.add_assistant_delta("two\nthree\nfour\nfive")
+    control = TranscriptControl(transcript)
+
+    content = control.create_content(width=40, height=2)
+    assert content.line_count == 2
+    bottom = [content.get_line(i)[0][1] for i in range(content.line_count)]
+    assert "four" in "".join(bottom) or "five" in "".join(bottom)
+
+    control.scroll_up(2)
+    assert not control.follow
+    control.scroll_down(2)
+    assert control.follow
+    control.scroll_up(1)
+    control.scroll_to_bottom()
+    assert control.follow and control.scroll_offset == 0
+
+    transcript.toggle_tool_outputs()
+    control.invalidate()
+    assert control.create_content(width=40, height=5).line_count <= 5
+
+
+def test_transcript_stream_display_records_tools_and_diffs() -> None:
+    transcript = TranscriptState()
+    changes = 0
+
+    def changed() -> None:
+        nonlocal changes
+        changes += 1
+
+    display = TranscriptStreamDisplay(transcript, changed)
+    display.on_thinking("plan")
+    display.on_text("Working")
+    display.on_tool_call(ToolCallPart("edit_file", {"path": "app.py"}, tool_call_id="e1"))
+    display.on_file_edited(
+        FileEditedEvent(
+            tool_call_id="e1",
+            path="app.py",
+            root_dir="/tmp",
+            content_hash="abc",
+            diff="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new",
+            truncated=False,
+        )
+    )
+    display.on_tool_result(ToolReturnPart("edit_file", "Edited app.py.", tool_call_id="e1"))
+    display.on_tool_call(ToolCallPart("write_file", {"path": "b.py"}, tool_call_id="w1"))
+    display.on_file_written(
+        FileWrittenEvent(tool_call_id="w1", path="b.py", root_dir="/tmp", content_hash="def")
+    )
+    display.on_tool_result(ToolReturnPart("write_file", "Wrote b.py.", tool_call_id="w1"))
+
+    kinds = [entry.kind for entry in transcript.entries]
+    assert kinds.count("diff") == 1
+    assert "tool_result" in kinds
+    assert changes > 0
+    assert transcript.entries[1].text == "Working"
+
+
+def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    assert tui.app.full_screen is True
+    assert tui.app.mouse_support() is True
+    assert tui.header_rule_window.char == "─"
+    tui._busy = True
+    header_text = "".join(part[1] for part in tui._header_fragments())
+    assert "working" not in header_text
+    assert "✦ small-coder" in header_text
+    assert tui.settings.agent.model in header_text
+    assert "strict" in header_text
+    top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
+    assert "working" in top_rule
+    assert "───" in top_rule
+    assert top_rule.endswith("─")
+    footer_text = "".join(part[1] for part in tui._footer_fragments())
+    assert "working" not in footer_text
+    tui._busy = False
+    idle_top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
+    assert "working" not in idle_top_rule
+    assert set(idle_top_rule) == {"─"}
+    approval_height = cast(Dimension, tui.approval_content_window.height)
+    assert approval_height.min == 1
+    assert approval_height.max == 1
+    assert len(tui.approval_panel.children) == 2
+    editor_height = cast(Dimension, tui.editor.window.height)
+    assert editor_height.min == 3
+    assert editor_height.max == 3
+    assert len(tui.editor_container.children) == 3
+
+    tui._handle_slash("/permissions strict")
+    assert tui.settings.permissions.mode == "read-only"
+    assert tui.settings.permissions.ask_every_tool is True
+    assert tui.status.settings is tui.settings
+    assert tui.agent is not None
+
+    tui._handle_slash("/permissions auto")
+    assert tui.settings.permissions.mode == "auto"
+    assert tui.settings.permissions.ask_every_tool is False
+
+    tui._handle_slash("/permissions nope")
+    assert any("Usage: /permissions" in entry.text for entry in tui.transcript.entries)
+
+    tui._handle_slash("/expand")
+    assert tui.transcript.show_tool_outputs is True
+    tui._handle_slash("/diffs")
+    assert any("No file diffs" in entry.text for entry in tui.transcript.entries)
+
+    tui._handle_slash("/clear")
+    assert len(tui.transcript.entries) == 2  # welcome notices
+
+    tui._handle_slash("/usage")
+    assert any("Session usage:" in entry.text for entry in tui.transcript.entries)
+
+
+@pytest.mark.anyio
+async def test_unexpected_turn_error_is_shown_in_transcript_not_crash(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    class BoomAgent:
+        async def run(self, *args: Any, **kwargs: Any) -> Any:
+            raise ValueError("boom")
+
+    tui.agent = cast(Any, BoomAgent())
+    tui._busy = True
+    await tui._run_turn("hi")
+
+    assert tui._busy is False
+    assert any(
+        "Unexpected error: ValueError: boom" in entry.text for entry in tui.transcript.entries
+    )
+
+
+def test_at_file_completion_finds_fuzzy_matches_and_skips_ignored(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (tmp_path / "src" / "main.py").write_text("\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("\n", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "pkg.js").write_text("\n", encoding="utf-8")
+
+    files = list_project_files(tmp_path)
+    assert "src/app.py" in files
+    assert "src/main.py" in files
+    assert all(not path.startswith((".git/", "node_modules/")) for path in files)
+
+    completer = FileReferenceCompleter(tmp_path)
+    completions = list(completer.get_completions(Document("@app"), CompleteEvent()))
+    assert [c.text for c in completions][0] == "src/app.py"
+    assert all(c.start_position == -4 for c in completions)
+    assert completions[0].display_meta_text == "file"
+
+    after_space = list(completer.get_completions(Document("look at @ma"), CompleteEvent()))
+    assert "src/main.py" in [c.text for c in after_space]
+
+    assert list(completer.get_completions(Document("no reference"), CompleteEvent())) == []
+
+    prompt_completer = PromptCompleter(tmp_path)
+    slash = list(prompt_completer.get_completions(Document("/set"), CompleteEvent()))
+    assert [c.text for c in slash] == ["/settings"]
+
+
+@pytest.mark.anyio
+async def test_turn_usage_is_rendered_in_footer_not_transcript(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    class FakeResult:
+        usage = RunUsage(
+            input_tokens=1943,
+            output_tokens=42,
+            output_reasoning_tokens=25,
+            requests=1,
+        )
+
+        def all_messages(self) -> list[Any]:
+            return []
+
+    class FakeAgent:
+        async def run(self, *args: Any, **kwargs: Any) -> FakeResult:
+            return FakeResult()
+
+    tui.agent = cast(Any, FakeAgent())
+    tui._busy = True
+    await tui._run_turn("summarize the repo")
+
+    assert tui.status.last_turn_summary.startswith("1943 in · 42 out · 25 reasoning · 1 req")
+    assert all(entry.kind != "meta" for entry in tui.transcript.entries)
+    assert tui.status.session_usage.input_tokens == 1943
+    assert tui.status.session_usage.output_tokens == 42
+
+
+def test_compact_approval_fragments_and_person_only_hint() -> None:
+    info = ApprovalPromptInfo(
+        call=ToolCallPart("write_file", {"path": "app.py", "content": "new"}),
+        action="write",
+        subject="app.py",
+        reason="Confirm write",
+        diff_preview="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new\n+extra\n+more",
+    )
+    fragments = _approval_fragments(info)
+    text = "".join(part[1] for part in fragments)
+    assert "\n" not in text
+    assert "Allow  write_file  app.py" in text
+
+    hint = "".join(part[1] for part in _approval_hint_fragments(info))
+    assert "Enter/y" in hint
+    assert "Allow" in hint
+    assert "This target" in hint
+    assert "All write_file" in hint
+
+    protected = ApprovalPromptInfo(
+        call=info.call,
+        action=info.action,
+        subject=".env",
+        reason=info.reason,
+        person_only=True,
+    )
+    protected_text = "".join(part[1] for part in _approval_fragments(protected))
+    assert "\n" not in protected_text
+    assert "Protected  write_file  .env  (person only)" in protected_text
+    protected_hint = "".join(part[1] for part in _approval_hint_fragments(protected))
+    assert "Enter/y" in protected_hint
+    assert "This target" not in protected_hint
+    assert "All write_file" not in protected_hint
+
+
+def test_transcript_mouse_wheel_scrolls_and_follows_bottom() -> None:
+    transcript = TranscriptState()
+    for index in range(8):
+        transcript.add_assistant_delta(f"line {index}\n")
+    control = TranscriptControl(transcript)
+    control.create_content(width=40, height=3)
+    assert control.follow is True
+
+    scroll_up = MouseEvent(
+        position=Point(x=0, y=0),
+        event_type=MouseEventType.SCROLL_UP,
+        button=MouseButton.NONE,
+        modifiers=frozenset(),
+    )
+    control.mouse_handler(scroll_up)
+    assert control.follow is False
+    assert control.scroll_offset > 0
+
+    scroll_down = MouseEvent(
+        position=Point(x=0, y=0),
+        event_type=MouseEventType.SCROLL_DOWN,
+        button=MouseButton.NONE,
+        modifiers=frozenset(),
+    )
+    for _ in range(10):
+        control.mouse_handler(scroll_down)
+    assert control.follow is True
+    assert control.scroll_offset == 0
+
+
+def test_transcript_click_toggles_clicked_entry() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta("answer")
+    transcript.add_thinking_delta("reasoning")
+    transcript.add_tool_call("read_file", "demo.txt", call_id="r1")
+    transcript.add_tool_result(
+        "read_file demo.txt", "file body\n", tool_name="read_file", line_count=1, call_id="r1"
+    )
+    control = TranscriptControl(transcript)
+    content = control.create_content(width=60, height=10)
+    assert content.line_count > 0
+
+    def click(y: int) -> None:
+        for event_type in (MouseEventType.MOUSE_DOWN, MouseEventType.MOUSE_UP):
+            control.mouse_handler(
+                MouseEvent(
+                    position=Point(x=2, y=y),
+                    event_type=event_type,
+                    button=MouseButton.LEFT,
+                    modifiers=frozenset(),
+                )
+            )
+
+    line_texts = [
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    ]
+    thinking_row = next(i for i, line in enumerate(line_texts) if "thinking" in line)
+    click(thinking_row)
+    content = control.create_content(width=60, height=10)
+    rendered = "\n".join(
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    )
+    assert "reasoning" in rendered
+
+    line_texts = [
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    ]
+    tool_row = next(i for i, line in enumerate(line_texts) if "✓ Ran read_file" in line)
+    click(tool_row)
+    content = control.create_content(width=60, height=10)
+    rendered = "\n".join(
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    )
+    assert "file body" in rendered
+
+
+def test_transcript_drag_selects_and_copies_text() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta("alpha beta\nsecond line")
+    copied: list[str] = []
+    control = TranscriptControl(transcript, on_copy=copied.append)
+    content = control.create_content(width=60, height=10)
+    rows = ["".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)]
+    first = next(i for i, text in enumerate(rows) if text == "alpha beta")
+    second = next(i for i, text in enumerate(rows) if text == "second line")
+
+    def mouse(event_type: MouseEventType, x: int, y: int) -> None:
+        control.mouse_handler(
+            MouseEvent(
+                position=Point(x=x, y=y),
+                event_type=event_type,
+                button=MouseButton.LEFT,
+                modifiers=frozenset(),
+            )
+        )
+
+    mouse(MouseEventType.MOUSE_DOWN, 0, first)
+    mouse(MouseEventType.MOUSE_MOVE, 4, first)
+    content = control.create_content(width=60, height=10)
+    highlighted = "".join(
+        part[1] for part in content.get_line(first) if part[0] == "class:transcript.selected"
+    )
+    assert highlighted == "alph"
+    mouse(MouseEventType.MOUSE_UP, 5, first)
+    assert copied[-1] == "alpha"
+
+    mouse(MouseEventType.MOUSE_DOWN, 0, second)
+    mouse(MouseEventType.MOUSE_MOVE, 1, second)
+    mouse(MouseEventType.MOUSE_UP, 1, second)
+    assert copied[-1] == "s"
+
+    mouse(MouseEventType.MOUSE_DOWN, 6, first)
+    mouse(MouseEventType.MOUSE_MOVE, 6, second)
+    mouse(MouseEventType.MOUSE_UP, 6, second)
+    assert copied[-1] == "beta\nsecond"
+
+
+def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    copied: list[str] = []
+    monkeypatch.setattr("small_coder.tui._copy_to_clipboard", copied.append)
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui._copy_selection("selected text")
+    assert copied == ["selected text"]
