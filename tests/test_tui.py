@@ -341,7 +341,10 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     assert text.splitlines() == [" ▎ Allow - `write_file`", " ▎ app.py"]
 
     hint = "".join(part[1] for part in _approval_hint_fragments(info))
-    assert "Enter/y" in hint
+    assert "Enter" in hint
+    assert "Enter/y" not in hint
+    assert "Esc" in hint
+    assert "Esc/n" not in hint
     assert "Allow" in hint
     assert "This target" in hint
     assert "All write_file" in hint
@@ -357,7 +360,10 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     assert protected_text.splitlines() == [" ▎ Protected Command - `run_command`", " ▎ rm -rf .env"]
     assert "person only" not in protected_text
     protected_hint = "".join(part[1] for part in _approval_hint_fragments(protected))
-    assert "Enter/y" in protected_hint
+    assert "Enter" in protected_hint
+    assert "Enter/y" not in protected_hint
+    assert "Esc" in protected_hint
+    assert "Esc/n" not in protected_hint
     assert "This target" not in protected_hint
     assert "All write_file" not in protected_hint
 
