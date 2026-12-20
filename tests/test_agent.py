@@ -13,9 +13,11 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.permissions import PermissionDecision, PermissionRequest
 
 from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.permissions import ApprovalOutcome, ApprovalPromptInfo
 from small_coder.plugins import PluginError
 from small_coder.settings import (
     AgentSettings,
@@ -231,3 +233,62 @@ def test_wrap_up_at_limits_returns_final_answer(tmp_path: Path) -> None:
     with agent.override(model=_as_function_model(model_fn)):
         res = agent.run_sync("Read a.txt", usage_limits=build_usage_limits(settings.harness))
     assert res.output == "wrapped up cleanly"
+
+
+def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "demo.txt"
+    target.write_text("hello\n", encoding="utf-8")
+
+    prompted: list[tuple[str, str, bool]] = []
+    tracked_refs: list[WorkspaceRef] = []
+
+    async def approver(info: ApprovalPromptInfo) -> ApprovalOutcome:
+        prompted.append((info.call.tool_name, info.subject, info.diff_preview is not None))
+        return ApprovalOutcome(approved=True, scope="once")
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        harness=HarnessSettings(require_verification=False),
+    )
+    agent = build_agent(
+        settings,
+        approver=approver,
+        on_workspace_ref=tracked_refs.append,
+    )
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "demo.txt"})])
+        if step == 2:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "edit_file",
+                        {"path": "demo.txt", "old_text": "hello", "new_text": "world"},
+                    )
+                ]
+            )
+        if step == 3:
+            return ModelResponse(parts=[ToolCallPart("run_command", {"command": "echo ok"})])
+        return ModelResponse(parts=[TextPart("all done")])
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = agent.run_sync(
+            "Inspect, edit, and check", usage_limits=build_usage_limits(settings.harness)
+        )
+
+    assert res.output == "all done"
+    assert prompted == [
+        ("read_file", "demo.txt", False),
+        ("edit_file", "demo.txt", True),
+        ("run_command", "echo ok", False),
+    ]
+    assert tracked_refs
+    assert tracked_refs[-1].provider == "local"

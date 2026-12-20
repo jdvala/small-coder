@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 import warnings
 from collections.abc import Mapping
@@ -15,6 +16,8 @@ from typing import Any
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, LocalWorkspace
 from pydantic_ai.messages import Authority
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import (
     AuthorityWorkspace,
     ReadOnlyWorkspace,
@@ -283,3 +286,29 @@ def resolve_workspace(
     raise PluginError(
         f"Workspace plugin {backend!r} must be an AbstractCapability or WorkspaceBackend."
     )
+
+
+async def warm_workspace(capability: AbstractCapability[Any]) -> WorkspaceRef | None:
+    """Initialize a workspace capability via `working_dir()` and return its `WorkspaceRef`."""
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    resolved = capability.get_workspace(ctx, ref=None)
+    if resolved is None:
+        return None
+    ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
+    await ws.working_dir()
+    return ws.ref
+
+
+async def destroy_workspace_ref(
+    capability: AbstractCapability[Any], ref: WorkspaceRef | None
+) -> bool:
+    """Destroy `ref` if `capability` exposes a `destroy(ref)` lifecycle method."""
+    if ref is None:
+        return False
+    destroy = getattr(capability, "destroy", None)
+    if not callable(destroy):
+        return False
+    outcome = destroy(ref)
+    if inspect.isawaitable(outcome):
+        await outcome
+    return True

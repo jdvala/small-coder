@@ -11,16 +11,20 @@ from pydantic import SecretStr
 from pydantic_ai.capabilities import AbstractCapability, LocalWorkspace
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.ollama import OllamaProvider
+from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.docker_container import DockerContainer
 
+from small_coder.agent import build_workspace_ref_destroyer
 from small_coder.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_settings
 from small_coder.plugins import (
     CustomWorkspaceCapability,
     PluginError,
+    destroy_workspace_ref,
     load_entry_points,
     parse_memory_mb,
     resolve_capability,
     resolve_workspace,
+    warm_workspace,
 )
 from small_coder.settings import AgentSettings, SandboxSettings
 
@@ -197,3 +201,31 @@ def test_load_entry_points_skips_broken_plugin(monkeypatch: pytest.MonkeyPatch) 
     with pytest.warns(UserWarning, match="Skipping broken plugin entry point 'broken'"):
         loaded = load_entry_points("small_coder.plugins")
     assert loaded == {"good": DummyCapability}
+
+
+@pytest.mark.anyio
+async def test_warm_and_destroy_workspace_lifecycle(tmp_path: Path) -> None:
+    local_cap = resolve_workspace(SandboxSettings(backend="local", working_dir=tmp_path))
+    ref = await warm_workspace(local_cap)
+    assert ref is not None
+    assert ref.provider == "local"
+    # LocalWorkspace does not implement destroy()
+    assert await destroy_workspace_ref(local_cap, ref) is False
+
+    destroyed: list[WorkspaceRef] = []
+
+    @dataclass
+    class DestroyableSandbox(AbstractCapability[Any]):
+        async def destroy(self, target_ref: WorkspaceRef) -> None:
+            destroyed.append(target_ref)
+
+    fake_ref = WorkspaceRef(provider="fake", id="abc123")
+    cap = DestroyableSandbox()
+    assert await destroy_workspace_ref(cap, None) is False
+    assert await destroy_workspace_ref(cap, fake_ref) is True
+    assert destroyed == [fake_ref]
+
+    destroyer = build_workspace_ref_destroyer(
+        SandboxSettings(backend="local", working_dir=tmp_path)
+    )
+    assert await destroyer(ref) is False

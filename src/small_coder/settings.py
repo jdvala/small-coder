@@ -75,7 +75,8 @@ class HarnessSettings(BaseModel):
 class PermissionsSettings(BaseModel):
     """Tool permission mode, rules, and protected path/command guards."""
 
-    mode: PermissionMode = "auto"
+    mode: PermissionMode = "read-only"
+    ask_every_tool: bool = True
     allow: list[str] = Field(default_factory=list)
     ask: list[str] = Field(default_factory=list)
     deny: list[str] = Field(default_factory=list)
@@ -83,6 +84,15 @@ class PermissionsSettings(BaseModel):
         default_factory=lambda: [".git/hooks", ".env", ".env.*", "*.pem", "*.key"]
     )
     protected_commands: list[str] = Field(default_factory=list)
+
+
+def permission_mode_label(settings: PermissionsSettings) -> str:
+    """Return user-facing permission mode label (`strict | read-only | auto | full`)."""
+    if settings.mode == "full":
+        return "full"
+    if settings.ask_every_tool:
+        return "strict"
+    return settings.mode
 
 
 class SandboxSettings(BaseModel):
@@ -95,6 +105,8 @@ class SandboxSettings(BaseModel):
     allow_internet_access: bool = False
     allowed_hosts: list[str] = Field(default_factory=list)
     mount_project: bool = True
+    keep_sandbox: bool = False
+    warm_sandbox: bool = False
     cpus: int | None = Field(default=2, gt=0)
     memory: str | None = "1G"
     read_only: bool = False
