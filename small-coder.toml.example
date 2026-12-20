@@ -1,0 +1,42 @@
+# Example small-coder.toml configuration
+
+[agent]
+model = "ollama:qwen4"
+context_window = 32768
+temperature = 0.2
+max_tokens = 4096
+adaptive_reasoning = true
+deliberate_thinking = "low"
+routine_thinking = false
+max_thinking_chars = 6000
+tool_strict = false
+
+[harness]
+request_limit = 40
+tool_calls_limit = 80
+max_read_lines = 400
+max_read_chars = 24000
+max_command_output_chars = 16000
+compact_at_fraction = 0.70
+compact_target_fraction = 0.50
+compaction_strategy = "clear"  # clear | sliding_window | summarize
+require_verification = true
+
+[permissions]
+mode = "auto"
+allow = []
+ask = []
+deny = []
+protected_paths = [".git/hooks", ".env", ".env.*", "*.pem", "*.key"]
+
+[sandbox]
+backend = "local"  # local | apple-container | docker | boxlite | smol | module:Class
+image = "python:3.12-slim"
+allow_internet_access = false
+mount_project = true
+cpus = 2
+memory = "1G"
+
+[plugins]
+allow_extra_tools = false
+capabilities = []
