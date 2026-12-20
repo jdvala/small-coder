@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import AsyncIterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import anyio
+from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from pydantic_ai import Agent, AgentStreamEvent, RunContext
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
     ModelMessage,
+    ModelResponseRejectedEvent,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
@@ -21,11 +29,18 @@ from pydantic_ai.messages import (
     ThinkingPart,
     ThinkingPartDelta,
     ToolCallPart,
+    ToolReturnPart,
 )
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_ai_harness.permissions import RememberedApproval
+from rich import box
 from rich.console import Console
+from rich.live import Live
+from rich.markdown import Markdown
 from rich.markup import escape
+from rich.panel import Panel
+from rich.spinner import Spinner
+from rich.text import Text
 
 from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
 from small_coder.permissions import Approver, make_terminal_approver
@@ -39,6 +54,8 @@ HELP_TEXT = """Commands:
   /clear                       Reset conversation history
   /help                        Show this help
   /exit                        Exit small-coder"""
+
+SLASH_COMMANDS = ["/help", "/tools", "/settings", "/permissions", "/clear", "/exit"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -117,43 +134,183 @@ def _format_tool_args(part: ToolCallPart) -> str:
     return compact if len(compact) <= 90 else f"{compact[:87]}..."
 
 
+def format_usage_summary(usage: RunUsage, elapsed_s: float) -> str:
+    """Render a compact single-line token, request, and timing summary."""
+    parts = [f"{usage.input_tokens} in", f"{usage.output_tokens} out"]
+    if usage.output_reasoning_tokens:
+        parts.append(f"{usage.output_reasoning_tokens} reasoning")
+    if usage.tool_calls:
+        parts.append(f"{usage.tool_calls} tools")
+    parts.append(f"{usage.requests} req")
+    if elapsed_s > 0:
+        speed = f" ({usage.output_tokens / elapsed_s:.1f} tok/s)" if usage.output_tokens else ""
+        parts.append(f"{elapsed_s:.1f}s{speed}")
+    return " · ".join(parts)
+
+
+@dataclass
+class _RichStreamDisplay:
+    """Manages Rich Live thinking spinner and Markdown response blocks per graph node."""
+
+    console: Console
+    _thinking_chars: int = 0
+    _thinking_tail: str = ""
+    _thinking_live: Live | None = None
+    _text_parts: list[str] = field(default_factory=list)
+    _text_live: Live | None = None
+
+    def on_thinking(self, delta: str) -> None:
+        self._thinking_chars += len(delta)
+        self._thinking_tail = (self._thinking_tail + delta)[-80:]
+        snippet = " ".join(self._thinking_tail.split())
+        if len(snippet) > 48:
+            snippet = f"...{snippet[-45:]}"
+        label = Text(f" Thinking ({self._thinking_chars} chars)", style="dim")
+        if snippet:
+            label.append(f"  {snippet}", style="dim italic")
+        renderable = Spinner("dots", text=label, style="cyan")
+        if self._thinking_live is None:
+            self._thinking_live = Live(
+                renderable,
+                console=self.console,
+                transient=True,
+                refresh_per_second=10,
+            )
+            self._thinking_live.start()
+        else:
+            self._thinking_live.update(renderable)
+
+    def _stop_thinking(self, *, announce: bool = True) -> None:
+        if self._thinking_live is not None:
+            self._thinking_live.stop()
+            self._thinking_live = None
+        if announce and self._thinking_chars > 0:
+            self.console.print(f"[dim]• Thought ({self._thinking_chars} chars)[/dim]")
+        self._thinking_chars = 0
+        self._thinking_tail = ""
+
+    def on_text(self, delta: str) -> None:
+        self._stop_thinking(announce=True)
+        self._text_parts.append(delta)
+        rendered = Markdown("".join(self._text_parts))
+        if self._text_live is None:
+            self._text_live = Live(
+                rendered,
+                console=self.console,
+                transient=False,
+                refresh_per_second=12,
+                vertical_overflow="visible",
+            )
+            self._text_live.start()
+        else:
+            self._text_live.update(rendered)
+
+    def _stop_text(self) -> None:
+        if self._text_live is not None:
+            self._text_live.update(Markdown("".join(self._text_parts)), refresh=True)
+            self._text_live.stop()
+            self._text_live = None
+        self._text_parts.clear()
+
+    def on_rejected(self) -> None:
+        self._stop_thinking(announce=False)
+        if self._text_live is not None:
+            self._text_live.update(Text(""))
+            self._text_live.stop()
+            self._text_live = None
+        self._text_parts.clear()
+        self.console.print("[yellow]↻ Guard triggered — retrying...[/yellow]")
+
+    def on_tool_call(self, part: ToolCallPart) -> None:
+        self._stop_thinking(announce=True)
+        self._stop_text()
+        args_text = escape(_format_tool_args(part))
+        self.console.print(f"[bold yellow]▶ {part.tool_name}[/bold yellow] [dim]{args_text}[/dim]")
+
+    def on_tool_result(self, part: ToolReturnPart) -> None:
+        self._stop_thinking(announce=True)
+        self._stop_text()
+        if part.outcome == "success":
+            self.console.print(f"  [green]✓[/green] [dim]{part.tool_name}[/dim]")
+        else:
+            self.console.print(f"  [red]✗[/red] [dim]{part.tool_name} ({part.outcome})[/dim]")
+
+    def finish(self) -> None:
+        self._stop_thinking(announce=True)
+        self._stop_text()
+
+
+@dataclass
+class _PlainStreamDisplay:
+    """Deterministic non-TTY fallback display for pipes and tests."""
+
+    console: Console
+    _saw_thinking: bool = False
+    _saw_text: bool = False
+
+    def on_thinking(self, delta: str) -> None:
+        _ = delta
+        if not self._saw_thinking:
+            self._saw_thinking = True
+            self.console.print("[dim]...thinking[/dim]")
+
+    def on_text(self, delta: str) -> None:
+        self._saw_text = True
+        self.console.file.write(delta)
+        self.console.file.flush()
+
+    def on_rejected(self) -> None:
+        self._saw_thinking = False
+        if self._saw_text:
+            self.console.print()
+            self._saw_text = False
+        self.console.print("[yellow]↻ Guard triggered — retrying...[/yellow]")
+
+    def on_tool_call(self, part: ToolCallPart) -> None:
+        if self._saw_text:
+            self.console.print()
+            self._saw_text = False
+        args_text = escape(_format_tool_args(part))
+        self.console.print(f"[yellow]> {part.tool_name}[/yellow] [dim]{args_text}[/dim]")
+
+    def on_tool_result(self, part: ToolReturnPart) -> None:
+        ok = part.outcome == "success"
+        marker = "[green]ok[/green]" if ok else f"[red]{part.outcome}[/red]"
+        self.console.print(f"  {marker} [dim]{part.tool_name}[/dim]")
+
+    def finish(self) -> None:
+        if self._saw_text:
+            self.console.print()
+
+
 def make_event_stream_handler(console: Console) -> Any:
-    """Build an `event_stream_handler` that streams text and tool activity concisely."""
+    """Build an `event_stream_handler` adapting cleanly to TTY vs plain output."""
 
     async def handle_events(ctx: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
-        saw_thinking = False
-        saw_text = False
-
-        async for event in events:
-            if isinstance(event, PartStartEvent):
-                if isinstance(event.part, ThinkingPart) and not saw_thinking:
-                    saw_thinking = True
-                    console.print("[dim]...thinking[/dim]")
-                elif isinstance(event.part, TextPart) and event.part.content:
-                    saw_text = True
-                    console.file.write(event.part.content)
-                    console.file.flush()
-            elif isinstance(event, PartDeltaEvent):
-                if isinstance(event.delta, ThinkingPartDelta) and not saw_thinking:
-                    saw_thinking = True
-                    console.print("[dim]...thinking[/dim]")
-                elif isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
-                    saw_text = True
-                    console.file.write(event.delta.content_delta)
-                    console.file.flush()
-            elif isinstance(event, FunctionToolCallEvent):
-                if saw_text:
-                    console.print()
-                    saw_text = False
-                args_text = escape(_format_tool_args(event.part))
-                console.print(f"[yellow]> {event.part.tool_name}[/yellow] [dim]{args_text}[/dim]")
-            elif isinstance(event, FunctionToolResultEvent):
-                ok = event.part.outcome == "success"
-                marker = "[green]ok[/green]" if ok else f"[red]{event.part.outcome}[/red]"
-                console.print(f"  {marker} [dim]{event.part.tool_name}[/dim]")
-
-        if saw_text:
-            console.print()
+        _ = ctx
+        display: _RichStreamDisplay | _PlainStreamDisplay = (
+            _RichStreamDisplay(console) if console.is_terminal else _PlainStreamDisplay(console)
+        )
+        try:
+            async for event in events:
+                if isinstance(event, PartStartEvent):
+                    if isinstance(event.part, ThinkingPart):
+                        display.on_thinking(event.part.content)
+                    elif isinstance(event.part, TextPart) and event.part.content:
+                        display.on_text(event.part.content)
+                elif isinstance(event, PartDeltaEvent):
+                    if isinstance(event.delta, ThinkingPartDelta):
+                        display.on_thinking(event.delta.content_delta or "")
+                    elif isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
+                        display.on_text(event.delta.content_delta)
+                elif isinstance(event, ModelResponseRejectedEvent):
+                    display.on_rejected()
+                elif isinstance(event, FunctionToolCallEvent):
+                    display.on_tool_call(event.part)
+                elif isinstance(event, FunctionToolResultEvent):
+                    display.on_tool_result(event.part)
+        finally:
+            display.finish()
 
     return handle_events
 
@@ -167,12 +324,15 @@ async def run_turn(
     console: Console,
 ) -> tuple[str, list[ModelMessage]]:
     """Run one prompt turn and return `(output_text, updated_history)`."""
+    started = time.perf_counter()
     result = await agent.run(
         prompt,
         message_history=message_history or None,
         usage_limits=usage_limits,
         event_stream_handler=make_event_stream_handler(console),
     )
+    elapsed = time.perf_counter() - started
+    console.print(f"[dim]── {format_usage_summary(result.usage, elapsed)} ──[/dim]")
     return result.output, list(result.all_messages())
 
 
@@ -231,6 +391,43 @@ def handle_slash_command(
     return True, False, settings
 
 
+def _build_prompt_session() -> PromptSession[str]:
+    history_path = Path.home() / ".config" / "small-coder" / "history.txt"
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+
+    kb = KeyBindings()
+
+    @kb.add("escape", "enter")
+    @kb.add("c-j")
+    def _insert_newline(event: KeyPressEvent) -> None:
+        event.current_buffer.insert_text("\n")
+
+    return PromptSession(
+        history=FileHistory(str(history_path)),
+        completer=WordCompleter(SLASH_COMMANDS, sentence=True),
+        key_bindings=kb,
+        prompt_continuation="  ",
+    )
+
+
+def _print_banner(settings: AppSettings, console: Console) -> None:
+    body = (
+        f"[bold cyan]small-coder[/bold cyan]  [dim]4 tools · 20B–30B harness[/dim]\n"
+        f"[dim]model:[/dim] {escape(settings.agent.model)}   "
+        f"[dim]sandbox:[/dim] {escape(settings.sandbox.backend)}   "
+        f"[dim]mode:[/dim] {settings.permissions.mode}\n"
+        f"[dim]dir:[/dim]   {escape(str(settings.sandbox.working_dir))}\n"
+        f"[dim]Enter submit · Esc+Enter newline · /help commands · Ctrl+D exit[/dim]"
+    )
+    console.print(Panel(body, box=box.ROUNDED, border_style="dim cyan", padding=(0, 1)))
+
+
+async def _read_prompt(session: PromptSession[str] | None) -> str:
+    if session is None:
+        return await anyio.to_thread.run_sync(input, "\n> ")
+    return await session.prompt_async(HTML("\n<ansicyan><b>❯ </b></ansicyan>"))
+
+
 async def run_repl(
     settings: AppSettings,
     *,
@@ -243,16 +440,13 @@ async def run_repl(
     agent = build_agent(settings, approver=resolved_approver, remembered=remembered)
     limits = build_usage_limits(settings.harness)
     history: list[ModelMessage] = []
+    session = _build_prompt_session() if sys.stdin.isatty() and sys.stdout.isatty() else None
 
-    console.print(
-        f"[bold]small-coder[/bold] [dim](model={settings.agent.model}, "
-        f"sandbox={settings.sandbox.backend}, mode={settings.permissions.mode})[/dim]"
-    )
-    console.print("[dim]Type a prompt, or /help for commands.[/dim]")
+    _print_banner(settings, console)
 
     while True:
         try:
-            line = await anyio.to_thread.run_sync(input, "\n> ")
+            line = await _read_prompt(session)
         except (EOFError, KeyboardInterrupt):
             console.print()
             break
@@ -270,13 +464,17 @@ async def run_repl(
                 agent = build_agent(settings, approver=resolved_approver, remembered=remembered)
             continue
 
-        _, history = await run_turn(
-            agent,
-            text,
-            message_history=history,
-            usage_limits=limits,
-            console=console,
-        )
+        console.print()
+        try:
+            _, history = await run_turn(
+                agent,
+                text,
+                message_history=history,
+                usage_limits=limits,
+                console=console,
+            )
+        except KeyboardInterrupt:
+            console.print("\n[yellow]Interrupted current turn.[/yellow]")
 
 
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
