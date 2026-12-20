@@ -21,7 +21,7 @@ from prompt_toolkit.application.current import get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
-from prompt_toolkit.filters import Condition, has_focus
+from prompt_toolkit.filters import Always, Condition, has_focus
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.history import FileHistory, History
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
@@ -1041,9 +1041,10 @@ class FullScreenTUI:
             accept_handler=self._on_accept,
             prompt="❯ ",
             wrap_lines=True,
-            height=Dimension.exact(3),
+            height=Dimension(min=3, max=15),
             style="class:editor",
         )
+        self.editor.window.dont_extend_height = Always()
         self.approval_control = FormattedTextControl(
             self._approval_fragments_for_control,
             focusable=True,
