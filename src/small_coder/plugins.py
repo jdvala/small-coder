@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import import_module
 from importlib.metadata import entry_points as load_metadata_entry_points
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 
@@ -28,15 +30,27 @@ class PluginError(RuntimeError):
 
 
 def load_symbol(spec: str) -> Any:
-    """Load an object from a `'module.path:ObjectName'` import specification."""
+    """Load an object from `'module.path:Class'` or `'path/to/file.py:Class'`."""
     module_path, sep, attr_path = spec.partition(":")
     if not sep or not module_path or not attr_path:
         raise PluginError(f"Invalid plugin import path {spec!r}; expected 'module.path:ClassName'.")
     try:
-        target: Any = import_module(module_path)
+        if module_path.endswith(".py") or "/" in module_path:
+            file_path = Path(module_path).resolve()
+            file_spec = spec_from_file_location(file_path.stem, file_path)
+            if file_spec is None or file_spec.loader is None:
+                raise ImportError(f"Cannot load plugin file {file_path}")
+            target: Any = module_from_spec(file_spec)
+            sys.modules[file_spec.name] = target
+            file_spec.loader.exec_module(target)
+        else:
+            cwd = str(Path.cwd())
+            if cwd not in sys.path:
+                sys.path.insert(0, cwd)
+            target = import_module(module_path)
         for part in attr_path.split("."):
             target = getattr(target, part)
-    except (ImportError, AttributeError) as exc:
+    except (ImportError, AttributeError, OSError) as exc:
         raise PluginError(f"Could not load plugin {spec!r}: {exc}") from exc
     return target
 

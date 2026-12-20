@@ -141,3 +141,17 @@ def test_parse_memory_mb() -> None:
     assert parse_memory_mb(None) is None
     with pytest.raises(PluginError):
         parse_memory_mb("bad")
+
+
+def test_example_plugins_resolve_cleanly(tmp_path: Path) -> None:
+    cap = resolve_capability("examples.custom_plugin:AuditToolPlugin")
+    cap_from_file = resolve_capability("examples/custom_plugin.py:AuditToolPlugin")
+    assert cap is not None
+    assert type(cap).__name__ == type(cap_from_file).__name__
+    ws = resolve_workspace(
+        SandboxSettings(
+            backend="examples.custom_plugin:TempEchoWorkspaceBackend",
+            extra={"root": str(tmp_path)},
+        )
+    )
+    assert isinstance(ws, CustomWorkspaceCapability)
