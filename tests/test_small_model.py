@@ -1,0 +1,160 @@
+"""Tests for small-model safeguards."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterable, AsyncIterator
+from typing import Any
+
+import pytest
+from pydantic_ai import Agent, AgentStreamEvent, RunContext
+from pydantic_ai.exceptions import ModelRetry, ToolFailed, UnexpectedModelBehavior
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    SystemPromptPart,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness.detect_loops import StreamSample
+
+from small_coder.small_model import (
+    BoundToolOutputs,
+    ExhaustedRetryRecovery,
+    SetToolStrict,
+    ThinkingBudgetDetector,
+    build_loop_detector,
+    build_tool_output_limits,
+)
+
+
+def _dummy_ctx() -> RunContext[Any]:
+    return RunContext(deps=None, model=TestModel(), usage=RunUsage())
+
+
+@pytest.mark.anyio
+async def test_thinking_budget_detector_flags_non_repeating_overthinking() -> None:
+    detector = ThinkingBudgetDetector(max_thinking_chars=100)
+    sample = StreamSample(
+        channel="thinking",
+        text="Step 1: analyze module structure carefully. " * 4,
+        total_chars=150,
+        new_chars=50,
+        tool_name=None,
+    )
+    result = await detector.detect(_dummy_ctx(), sample)
+    assert result is not None
+    assert result.count == 1
+
+
+@pytest.mark.anyio
+async def test_thinking_budget_detector_allows_short_thinking() -> None:
+    detector = ThinkingBudgetDetector(max_thinking_chars=500)
+    sample = StreamSample(
+        channel="thinking",
+        text="I will read src/main.py first.",
+        total_chars=30,
+        new_chars=30,
+        tool_name=None,
+    )
+    assert await detector.detect(_dummy_ctx(), sample) is None
+
+
+def test_loop_detector_interrupts_overthinking_and_retries() -> None:
+    attempts = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return ModelResponse(
+                parts=[
+                    ThinkingPart(content="A" * 40 + "B" * 40 + "C" * 40),
+                    TextPart("thinking..."),
+                ]
+            )
+        has_nudge = any(
+            isinstance(part, (SystemPromptPart, UserPromptPart))
+            and "Stop deliberating" in str(part.content)
+            for msg in messages
+            if hasattr(msg, "parts")
+            for part in msg.parts
+        )
+        assert has_nudge
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(
+        FunctionModel(model_fn),
+        capabilities=[build_loop_detector(max_thinking_chars=60)],
+    )
+    result = agent.run_sync("Fix the bug")
+    assert result.output == "done"
+    assert attempts == 2
+
+
+@pytest.mark.anyio
+async def test_loop_detector_interrupts_streaming_overthinking() -> None:
+    attempts = 0
+
+    async def stream_fn(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaThinkingPart]]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            for _ in range(10):
+                yield {0: DeltaThinkingPart(content="Deliberating endlessly without acting. ")}
+            return
+        yield "done"
+
+    async def drain_events(ctx: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
+        async for _ in events:
+            pass
+
+    agent = Agent(
+        FunctionModel(stream_function=stream_fn),
+        capabilities=[build_loop_detector(max_thinking_chars=60)],
+    )
+    result = await agent.run("Fix the bug", event_stream_handler=drain_events)
+    assert result.output == "done"
+    assert attempts == 2
+
+
+def test_bound_tool_outputs_exposes_no_tools() -> None:
+    cap = build_tool_output_limits(max_chars=500)
+    assert isinstance(cap, BoundToolOutputs)
+    assert cap.get_toolset() is None
+
+
+@pytest.mark.anyio
+async def test_exhausted_retry_recovery_converts_to_tool_failed() -> None:
+    recovery = ExhaustedRetryRecovery()
+    retry = ModelRetry("old_text not found")
+    err = UnexpectedModelBehavior("Exceeded retries")
+    err.__cause__ = retry
+
+    with pytest.raises(ToolFailed, match="old_text not found"):
+        await recovery.on_tool_execute_error(
+            _dummy_ctx(),
+            call=ToolCallPart("edit_file", "{}"),
+            tool_def=ToolDefinition(name="edit_file", description="edit"),
+            args={},
+            error=err,
+        )
+
+
+@pytest.mark.anyio
+async def test_set_tool_strict_updates_unset_tools_only() -> None:
+    cap = SetToolStrict(strict=False)
+    tools = [
+        ToolDefinition(name="a", description="a", strict=None),
+        ToolDefinition(name="b", description="b", strict=True),
+    ]
+    updated = await cap.prepare_tools(_dummy_ctx(), tools)
+    assert updated[0].strict is False
+    assert updated[1].strict is True
