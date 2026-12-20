@@ -78,6 +78,7 @@ from small_coder.permissions import (
     ApprovalPromptInfo,
     PermissionSessionState,
     PromptApprover,
+    build_chunked_diff,
 )
 from small_coder.plugins import PluginError
 from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
@@ -98,9 +99,9 @@ _ESCAPE_FLUSH_SECONDS = 0.05
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _HEADER_BANNER: tuple[tuple[str, str, str], ...] = (
-    (" ╭─╮┌┬┐┌─┐┬  ┬   ", "  ", "┌─┐┌─┐┌┬┐┌─┐┬─┐"),
-    (" ╰─╮│││├─┤│  │   ", "──", "│  │ │ ││├┤ ├┬┘"),
-    (" ╰─╯┴ ┴┴ ┴┴─┘┴─┘ ", "  ", "└─┘└─┘─┴┘└─┘┴└─"),
+    ("  ╭─╮┌┬┐┌─┐┬  ┬  ", "  ", "┌─┐┌─┐┌┬┐┌─┐┬─┐"),
+    ("  ╰─╮│││├─┤│  │  ", "──", "│  │ │ ││├┤ ├┬┘"),
+    ("  ╰─╯┴ ┴┴ ┴┴─┘┴─┘", "  ", "└─┘└─┘─┴┘└─┘┴└─"),
 )
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
@@ -581,6 +582,7 @@ class TranscriptStreamDisplay:
         self.transcript = transcript
         self._on_change = on_change
         self._call_titles: dict[str, str] = {}
+        self._call_parts: dict[str, ToolCallPart] = {}
         self._pending_write_diffs: dict[str, tuple[str, str, bool]] = {}
         self._command_buffers: dict[str, list[str]] = {}
         self._reported_commands: set[str] = set()
@@ -603,6 +605,7 @@ class TranscriptStreamDisplay:
     def on_tool_call(self, part: ToolCallPart) -> None:
         summary = format_tool_args(part)
         self._call_titles[part.tool_call_id] = f"{part.tool_name} {summary}".strip()
+        self._call_parts[part.tool_call_id] = part
         self.transcript.add_tool_call(part.tool_name, summary, call_id=part.tool_call_id)
         self._changed()
 
@@ -614,10 +617,22 @@ class TranscriptStreamDisplay:
                 event.truncated,
             )
 
+    def _resolve_diff(self, call_id: str, diff: str, truncated: bool) -> tuple[str, bool]:
+        if "@@" in diff:
+            return diff, truncated
+        part = self._call_parts.get(call_id)
+        if part is not None:
+            fallback = build_chunked_diff(part)
+            if fallback is not None:
+                return fallback
+        return diff, truncated
+
     def on_file_edited(self, event: FileEditedEvent) -> None:
-        if event.tool_call_id:
-            self._pending_write_diffs.pop(event.tool_call_id, None)
-        self.transcript.add_diff(event.path, event.diff, truncated=event.truncated)
+        call_id = event.tool_call_id or ""
+        if call_id:
+            self._pending_write_diffs.pop(call_id, None)
+        diff, truncated = self._resolve_diff(call_id, event.diff, event.truncated)
+        self.transcript.add_diff(event.path, diff, truncated=truncated)
         self._changed()
 
     def on_file_written(self, event: FileWrittenEvent) -> None:
@@ -630,7 +645,8 @@ class TranscriptStreamDisplay:
         if pending is None:
             return
         path, diff, truncated = pending
-        self.transcript.add_diff(path, diff, truncated=truncated)
+        resolved_diff, resolved_truncated = self._resolve_diff(event.tool_call_id, diff, truncated)
+        self.transcript.add_diff(path, resolved_diff, truncated=resolved_truncated)
         self._changed()
 
     def on_command_output(self, event: CommandOutputEvent) -> None:

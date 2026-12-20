@@ -505,3 +505,29 @@ def test_user_and_assistant_lines_pad_to_full_block_width() -> None:
     assert sum(len(part[1]) for part in assistant_row) == 30
     assert user_row[-1][0] == "class:transcript.user.text"
     assert assistant_row[-1][0] == "class:transcript.assistant"
+
+
+def test_stream_display_shows_chunked_diff_when_event_diff_is_headers_only() -> None:
+    transcript = TranscriptState(show_tool_outputs=True)
+    display = TranscriptStreamDisplay(transcript, lambda: None)
+    display.on_tool_call(
+        ToolCallPart(
+            "edit_file",
+            {"path": "big.py", "old_text": "old_line\n", "new_text": "new_line\n"},
+            tool_call_id="e_big",
+        )
+    )
+    display.on_file_edited(
+        FileEditedEvent(
+            tool_call_id="e_big",
+            path="big.py",
+            root_dir="/tmp",
+            content_hash="abc",
+            diff="--- a/big.py\n+++ b/big.py",
+            truncated=True,
+        )
+    )
+    rendered = "\n".join("".join(part[1] for part in line) for line in transcript.render_lines())
+    assert "+1 −1" in rendered
+    assert "-old_line" in rendered
+    assert "+new_line" in rendered

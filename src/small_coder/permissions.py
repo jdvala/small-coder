@@ -215,6 +215,38 @@ def _build_write_diff(path: str, content: str, working_dir: Path | None) -> str 
     return _format_unified_diff("", content, fromfile="/dev/null", tofile=f"b/{path}")
 
 
+def build_chunked_diff(call: ToolCallPart, *, max_lines: int = 80) -> tuple[str, bool] | None:
+    """Build a bounded hunk-level diff from tool arguments when full-file diffing is skipped."""
+    args = _safe_call_args(call)
+    path = args.get("path")
+    if not isinstance(path, str) or not path:
+        return None
+    lines: list[str] = []
+    if call.tool_name == "edit_file":
+        for old_text, new_text in _extract_replacements(args):
+            chunk = _format_unified_diff(
+                old_text, new_text, fromfile=f"a/{path}", tofile=f"b/{path}"
+            )
+            if chunk:
+                lines.extend(chunk.splitlines())
+    elif call.tool_name == "write_file":
+        content = args.get("content")
+        if isinstance(content, str):
+            body = content.splitlines()
+            chunk = _format_unified_diff(
+                "", "\n".join(body[:max_lines]), fromfile="/dev/null", tofile=f"b/{path}"
+            )
+            if chunk:
+                lines.extend(chunk.splitlines())
+            if len(body) > max_lines:
+                return "\n".join(lines), True
+    if not lines:
+        return None
+    if len(lines) > max_lines:
+        return "\n".join(lines[:max_lines]), True
+    return "\n".join(lines), False
+
+
 def build_approval_preview(
     call: ToolCallPart,
     working_dir: Path | None = None,
