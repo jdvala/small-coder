@@ -56,6 +56,8 @@ class TranscriptEntry:
     tone: str = "info"
     truncated: bool = False
     streaming: bool = False
+    expanded: bool | None = None
+    call_id: str = ""
 
 
 def _frag(style: str, text: str) -> StyleFragment:
@@ -178,9 +180,11 @@ def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[Sty
     chars = len(entry.text)
     if chars == 0:
         return []
+    marker = "▾" if show_thinking else "▸"
+    header = f"{marker} ✦ thinking ({chars} chars)"
     if not show_thinking:
-        return [[_frag("transcript.faint", f"✦ thinking ({chars} chars)")]]
-    lines: list[StyledLine] = [[_frag("transcript.faint", f"✦ thinking ({chars} chars)")]]
+        return [[_frag("transcript.faint", header)]]
+    lines: list[StyledLine] = [[_frag("transcript.faint", header)]]
     for line in _split_text_lines(entry.text):
         lines.append([_frag("transcript.dim", "  "), _frag("transcript.thinking", line)])
     return lines
@@ -213,7 +217,7 @@ def _render_tool_result(entry: TranscriptEntry, *, expanded: bool) -> list[Style
     summary = _tool_result_summary(entry)
     hint = ""
     if entry.body and not expanded:
-        hint = " (Ctrl+O to expand)"
+        hint = " (click to expand)"
     summary_text = f" · {summary}{hint}" if summary else hint
 
     lines: list[StyledLine] = [
@@ -333,9 +337,13 @@ class TranscriptState:
         if self.entries:
             self.entries[-1].streaming = False
 
-    def add_tool_call(self, tool_name: str, summary: str = "") -> TranscriptEntry:
+    def add_tool_call(
+        self, tool_name: str, summary: str = "", *, call_id: str = ""
+    ) -> TranscriptEntry:
         self.seal_streaming()
-        entry = TranscriptEntry(kind="tool_call", tool_name=tool_name, text=summary)
+        entry = TranscriptEntry(
+            kind="tool_call", tool_name=tool_name, text=summary, call_id=call_id
+        )
         self.entries.append(entry)
         return entry
 
@@ -348,6 +356,7 @@ class TranscriptState:
         exit_code: int | None = None,
         line_count: int = 0,
         ok: bool = True,
+        call_id: str = "",
     ) -> TranscriptEntry:
         self.seal_streaming()
         entry = TranscriptEntry(
@@ -358,6 +367,7 @@ class TranscriptState:
             exit_code=exit_code,
             line_count=line_count,
             ok=ok,
+            call_id=call_id,
         )
         self.entries.append(entry)
         return entry
@@ -382,39 +392,80 @@ class TranscriptState:
 
     def toggle_tool_outputs(self) -> bool:
         self.show_tool_outputs = not self.show_tool_outputs
+        for entry in self.entries:
+            if entry.kind in ("tool_result", "diff"):
+                entry.expanded = None
         return self.show_tool_outputs
 
     def toggle_thinking(self) -> bool:
         self.show_thinking = not self.show_thinking
+        for entry in self.entries:
+            if entry.kind == "thinking":
+                entry.expanded = None
         return self.show_thinking
+
+    def _is_expanded(self, entry: TranscriptEntry) -> bool:
+        default = self.show_thinking if entry.kind == "thinking" else self.show_tool_outputs
+        return default if entry.expanded is None else entry.expanded
+
+    def _click_target(self, index: int) -> TranscriptEntry | None:
+        entry = self.entries[index]
+        if entry.kind in ("thinking", "tool_result", "diff"):
+            return entry
+        if entry.kind != "tool_call":
+            return None
+        if entry.call_id:
+            for candidate in self.entries[index + 1 :]:
+                if candidate.kind == "tool_result" and candidate.call_id == entry.call_id:
+                    return candidate
+        for candidate in self.entries[index + 1 :]:
+            if candidate.kind in ("tool_call", "user"):
+                break
+            if candidate.kind == "tool_result":
+                return candidate
+        return None
+
+    def toggle_entry(self, index: int) -> TranscriptEntry | None:
+        if index < 0 or index >= len(self.entries):
+            return None
+        target = self._click_target(index)
+        if target is None:
+            return None
+        target.expanded = not self._is_expanded(target)
+        return target
 
     def render_entry(self, entry: TranscriptEntry) -> list[StyledLine]:
         if entry.kind == "user":
             return _render_user(entry)
         if entry.kind == "assistant":
             return _render_assistant(entry)
+        expanded = self._is_expanded(entry)
         if entry.kind == "thinking":
-            return _render_thinking(entry, show_thinking=self.show_thinking)
+            return _render_thinking(entry, show_thinking=expanded)
         if entry.kind == "tool_call":
             return _render_tool_call(entry)
         if entry.kind == "tool_result":
-            return _render_tool_result(entry, expanded=self.show_tool_outputs)
+            return _render_tool_result(entry, expanded=expanded)
         if entry.kind == "diff":
-            return _render_diff(entry, expanded=self.show_tool_outputs)
+            return _render_diff(entry, expanded=expanded)
         if entry.kind == "notice":
             return _render_notice(entry)
         return _render_meta(entry)
 
-    def render_lines(self) -> list[StyledLine]:
-        lines: list[StyledLine] = []
-        for entry in self.entries:
+    def render_lines_with_sources(self) -> list[tuple[int | None, StyledLine]]:
+        rows: list[tuple[int | None, StyledLine]] = []
+        for index, entry in enumerate(self.entries):
             entry_lines = self.render_entry(entry)
             if not entry_lines:
                 continue
-            if lines:
-                lines.append([])
-            lines.extend(entry_lines)
-        return lines
+            if rows:
+                rows.append((None, []))
+            for entry_line in entry_lines:
+                rows.append((index, entry_line))
+        return rows
+
+    def render_lines(self) -> list[StyledLine]:
+        return [line for _, line in self.render_lines_with_sources()]
 
 
 def _append_char(line: StyledLine, style: str, char: str) -> None:

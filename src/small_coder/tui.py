@@ -387,14 +387,24 @@ class TranscriptControl(UIControl):
         self._dirty = True
         self._cache_width = 0
         self._wrapped: list[StyledLine] = []
+        self._line_sources: list[int | None] = []
         self._last_height = 10
+        self._visible_start = 0
+        self._visible_width = 80
 
     def invalidate(self) -> None:
         self._dirty = True
 
     def _lines_for_width(self, width: int) -> list[StyledLine]:
         if self._dirty or width != self._cache_width:
-            self._wrapped = wrap_styled_lines(self.transcript.render_lines(), max(1, width))
+            wrapped: list[StyledLine] = []
+            sources: list[int | None] = []
+            for source, line in self.transcript.render_lines_with_sources():
+                for row in wrap_styled_lines([line], max(1, width)):
+                    wrapped.append(row)
+                    sources.append(source)
+            self._wrapped = wrapped
+            self._line_sources = sources
             self._cache_width = width
             self._dirty = False
         return self._wrapped
@@ -407,6 +417,8 @@ class TranscriptControl(UIControl):
         else:
             max_start = max(0, len(wrapped) - height)
             start = max(0, max_start - self.scroll_offset)
+        self._visible_start = start
+        self._visible_width = width
 
         def get_line(index: int) -> StyleAndTextTuples:
             target = start + index
@@ -436,6 +448,12 @@ class TranscriptControl(UIControl):
         self.follow = True
         self.scroll_offset = 0
 
+    def _entry_index_at(self, event: MouseEvent) -> int | None:
+        line_index = self._visible_start + event.position.y
+        if line_index < 0 or line_index >= len(self._line_sources):
+            return None
+        return self._line_sources[line_index]
+
     def mouse_handler(self, mouse_event: MouseEvent) -> NotImplementedOrNone:
         if mouse_event.event_type is MouseEventType.SCROLL_UP:
             self.scroll_up(3)
@@ -443,6 +461,11 @@ class TranscriptControl(UIControl):
         if mouse_event.event_type is MouseEventType.SCROLL_DOWN:
             self.scroll_down(3)
             return None
+        if mouse_event.event_type is MouseEventType.MOUSE_DOWN:
+            entry_index = self._entry_index_at(mouse_event)
+            if entry_index is not None and self.transcript.toggle_entry(entry_index) is not None:
+                self.invalidate()
+                return None
         return NotImplemented
 
 
@@ -483,7 +506,7 @@ class TranscriptStreamDisplay:
     def on_tool_call(self, part: ToolCallPart) -> None:
         summary = format_tool_args(part)
         self._call_titles[part.tool_call_id] = f"{part.tool_name} {summary}".strip()
-        self.transcript.add_tool_call(part.tool_name, summary)
+        self.transcript.add_tool_call(part.tool_name, summary, call_id=part.tool_call_id)
         self._changed()
 
     def on_file_change_requested(self, event: FileChangeRequestedEvent) -> None:
@@ -529,6 +552,7 @@ class TranscriptStreamDisplay:
             exit_code=event.exit_code,
             line_count=lines,
             ok=event.exit_code in (None, 0),
+            call_id=call_id,
         )
         self._reported_commands.add(call_id)
         self._changed()
@@ -547,6 +571,7 @@ class TranscriptStreamDisplay:
             exit_code=exit_code,
             line_count=len(text.splitlines()),
             ok=ok,
+            call_id=part.tool_call_id,
         )
         self._changed()
 
