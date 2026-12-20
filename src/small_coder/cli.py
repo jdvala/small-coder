@@ -31,6 +31,7 @@ from small_coder.display import format_usage_summary, make_event_stream_handler
 from small_coder.permissions import Approver, make_terminal_approver
 from small_coder.plugins import PluginError
 from small_coder.settings import AppSettings, load_settings
+from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
 
 HELP_TEXT = """Commands:
   /tools                       Show active core tools
@@ -273,6 +274,9 @@ async def run_repl(
     prompt_fn: PromptReader | None = None,
 ) -> None:
     """Run an interactive multi-turn terminal coding session."""
+    if prompt_fn is None and approver is None and should_use_fullscreen(console):
+        await run_fullscreen_repl(settings, agent=agent)
+        return
     remembered: set[RememberedApproval] = set()
     resolved_approver = approver or make_terminal_approver(console)
     active_agent = agent or build_agent(settings, approver=resolved_approver, remembered=remembered)
