@@ -235,6 +235,41 @@ def test_wrap_up_at_limits_returns_final_answer(tmp_path: Path) -> None:
     assert res.output == "wrapped up cleanly"
 
 
+def test_no_permission_yolo_mode_skips_all_approval_checks(tmp_path: Path) -> None:
+    prompted = False
+
+    async def approver(_info: ApprovalPromptInfo) -> ApprovalOutcome:
+        nonlocal prompted
+        prompted = True
+        return ApprovalOutcome(approved=False, scope="once")
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(mode="read-only", ask_every_tool=True, no_permission=True),
+        harness=HarnessSettings(require_verification=False),
+    )
+    agent = build_agent(settings, approver=approver)
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("write_file", {"path": "note.txt", "content": "yolo\n"})]
+            )
+        return ModelResponse(parts=[TextPart("wrote without prompts")])
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = agent.run_sync("Write note.txt", usage_limits=build_usage_limits(settings.harness))
+
+    assert res.output == "wrote without prompts"
+    assert prompted is False
+    assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "yolo\n"
+
+
 def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
     tmp_path: Path,
 ) -> None:

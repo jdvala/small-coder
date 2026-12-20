@@ -77,6 +77,7 @@ class PermissionsSettings(BaseModel):
 
     mode: PermissionMode = "read-only"
     ask_every_tool: bool = True
+    no_permission: bool = False
     allow: list[str] = Field(default_factory=list)
     ask: list[str] = Field(default_factory=list)
     deny: list[str] = Field(default_factory=list)
@@ -87,7 +88,9 @@ class PermissionsSettings(BaseModel):
 
 
 def permission_mode_label(settings: PermissionsSettings) -> str:
-    """Return user-facing permission mode label (`strict | read-only | auto | full`)."""
+    """Return user-facing permission mode label (`yolo | strict | read-only | auto | full`)."""
+    if settings.no_permission:
+        return "yolo"
     if settings.mode == "full":
         return "full"
     if settings.ask_every_tool:

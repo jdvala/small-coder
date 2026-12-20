@@ -288,15 +288,20 @@ def build_capabilities(
                 max_output_chars=harness.max_command_output_chars,
                 persist_cwd=harness.persist_cwd,
             ),
-            permissions,
-            RequireToolApproval(
-                settings=settings.permissions,
-                session_state=state,
-                remembered=permissions.remembered,
-            ),
-            HandleDeferredToolCalls(deferred_handler),
         ]
     )
+    if not settings.permissions.no_permission:
+        capabilities.extend(
+            [
+                permissions,
+                RequireToolApproval(
+                    settings=settings.permissions,
+                    session_state=state,
+                    remembered=permissions.remembered,
+                ),
+                HandleDeferredToolCalls(deferred_handler),
+            ]
+        )
     if on_workspace_ref is not None:
         capabilities.append(TrackWorkspaceRef(on_ref=on_workspace_ref))
 
@@ -367,7 +372,7 @@ def build_agent(
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
     resolved = settings or AppSettings()
     model_settings = build_model_settings(resolved.agent)
-    if resolved.permissions.mode != "full":
+    if resolved.permissions.mode != "full" and not resolved.permissions.no_permission:
         model_settings["parallel_tool_calls"] = False
     return Agent(
         model if model is not None else build_model(resolved.agent),

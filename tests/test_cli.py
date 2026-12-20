@@ -64,6 +64,7 @@ def test_cli_flags_override_settings(tmp_path: Path) -> None:
             str(tmp_path),
             "--allow-extra-tools",
             "--no-thinking",
+            "--no-permission",
             "Fix",
             "tests",
         ]
@@ -76,6 +77,7 @@ def test_cli_flags_override_settings(tmp_path: Path) -> None:
     assert updated.sandbox.backend == "apple-container"
     assert updated.sandbox.working_dir == tmp_path
     assert updated.permissions.mode == "read-only"
+    assert updated.permissions.no_permission is True
     assert updated.plugins.allow_extra_tools is True
 
 

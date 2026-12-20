@@ -115,7 +115,7 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
     ("header.dim", "Tools - read · write · edit · shell"),
 )
 _HELP_TEXT = (
-    "Commands: /help · /tools · /settings · /usage · /clear · /new · "
+    "Commands: /help · /tools · /settings · /usage · /clear · "
     "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · "
     "/sandbox · /exit"
 )
@@ -149,7 +149,6 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
     SlashCommand("/usage", "", "Show cumulative token usage and context %"),
     SlashCommand("/clear", "", "Clear conversation history and transcript"),
-    SlashCommand("/new", "", "Wipe context and start a fresh session"),
     SlashCommand("/exit", "", "Exit small-coder"),
 )
 
@@ -1715,8 +1714,6 @@ class FullScreenTUI:
             self.history.clear()
             self.transcript.clear()
             self._add_welcome()
-        elif cmd == "/new":
-            self._new_session()
         elif cmd == "/permissions":
             self._set_permissions(arg)
         elif cmd == "/expand":
@@ -1785,41 +1782,19 @@ class FullScreenTUI:
         lines.append(f"synced={synced}")
         self.transcript.add_notice("  ".join(lines), tone="dim")
 
-    def _new_session(self) -> None:
-        """Wipe context, usage, and session permissions to start a fresh session."""
-        self.history.clear()
-        self.transcript.clear()
-        self._queue.clear()
-        self.status.session_usage = RunUsage()
-        self.status.last_context_tokens = 0
-        self.status.last_turn_summary = ""
-        self.remembered.clear()
-        self.permission_state.remembered_targets.clear()
-        self.permission_state.allowed_exact_calls.clear()
-        self.permission_state.allowed_tools.clear()
-        if self.agent is not None:
-            self.agent = build_agent(
-                self.settings,
-                approver=self.approver,
-                remembered=self.remembered,
-                permission_state=self.permission_state,
-                on_workspace_ref=self._on_workspace_ref,
-                on_sandbox_status=self._on_sandbox_status,
-                synced_refs=self.synced_refs,
-            )
-        self._add_welcome()
-        self.transcript.add_notice("Started a new session.", tone="dim")
-
     def _set_permissions(self, arg: str) -> None:
-        if arg not in _PERMISSION_MODES:
+        if arg == "yolo":
+            updated_perms = self.settings.permissions.model_copy(update={"no_permission": True})
+        elif arg in _PERMISSION_MODES:
+            mode, ask_every_tool = _PERMISSION_MODES[arg]
+            updated_perms = self.settings.permissions.model_copy(
+                update={"mode": mode, "ask_every_tool": ask_every_tool, "no_permission": False}
+            )
+        else:
             self.transcript.add_notice(
-                "Usage: /permissions <strict|read-only|auto|full>", tone="error"
+                "Usage: /permissions <strict|read-only|auto|full|yolo>", tone="error"
             )
             return
-        mode, ask_every_tool = _PERMISSION_MODES[arg]
-        updated_perms = self.settings.permissions.model_copy(
-            update={"mode": mode, "ask_every_tool": ask_every_tool}
-        )
         self.settings = self.settings.model_copy(update={"permissions": updated_perms})
         self.status.settings = self.settings
         self.agent = build_agent(

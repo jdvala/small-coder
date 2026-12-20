@@ -48,7 +48,6 @@ HELP_TEXT = """Commands:
   /permissions <mode>          Switch permission mode (full | auto | read-only)
   /sync-back                   Copy changed files from sandbox to host
   /clear                       Reset conversation history
-  /new                         Wipe context and start a fresh session
   /help                        Show this help
   /exit                        Exit small-coder"""
 
@@ -60,7 +59,6 @@ SLASH_COMMANDS = [
     "/permissions",
     "/sync-back",
     "/clear",
-    "/new",
     "/exit",
 ]
 
@@ -100,6 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("full", "auto", "read-only"),
         help="Permission mode.",
     )
+    parser.add_argument(
+        "--no-permission",
+        action="store_true",
+        help="YOLO mode: skip all permission checks and approval prompts.",
+    )
     parser.add_argument("--working-dir", type=Path, help="Project working directory.")
     parser.add_argument("--config", type=Path, help="Path to a TOML settings file.")
     parser.add_argument(
@@ -135,6 +138,8 @@ def apply_cli_overrides(settings: AppSettings, args: argparse.Namespace) -> AppS
         sandbox_updates["working_dir"] = args.working_dir
     if args.mode:
         perm_updates["mode"] = args.mode
+    if args.no_permission:
+        perm_updates["no_permission"] = True
     if args.allow_extra_tools:
         plugin_updates["allow_extra_tools"] = True
 
@@ -356,21 +361,6 @@ async def run_repl(
 
             text = line.strip()
             if not text:
-                continue
-
-            if text.strip().lower() == "/new":
-                history.clear()
-                session_usage = RunUsage()
-                remembered.clear()
-                if agent is None:
-                    active_agent = build_agent(
-                        settings,
-                        approver=resolved_approver,
-                        remembered=remembered,
-                        on_workspace_ref=_on_ref,
-                        synced_refs=synced_refs,
-                    )
-                console.print("[dim]Started a new session.[/dim]")
                 continue
 
             if text.strip().lower() == "/sync-back":
