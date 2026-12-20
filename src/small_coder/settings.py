@@ -1,0 +1,186 @@
+"""Centralized pydantic-settings configuration separated by concern."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, SecretStr
+from pydantic_ai.messages import Authority
+from pydantic_ai.settings import ThinkingLevel
+from pydantic_ai_harness.permissions import PermissionMode
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    TomlConfigSettingsSource,
+)
+
+
+class AgentSettings(BaseModel):
+    """Model selection, inference defaults, and thinking controls for 20B-30B models."""
+
+    model: str = "ollama:qwen4"
+    base_url: str | None = None
+    api_key: SecretStr | None = None
+    context_window: int = Field(default=32_768, gt=0)
+    temperature: float | None = Field(default=0.2, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=4_096, gt=0)
+    thinking: ThinkingLevel = "low"
+    adaptive_reasoning: bool = True
+    deliberate_thinking: ThinkingLevel = "low"
+    routine_thinking: ThinkingLevel = False
+    max_thinking_chars: int = Field(default=6_000, gt=0)
+    tool_strict: bool | None = False
+
+
+class HarnessSettings(BaseModel):
+    """Execution limits, tool output caps, compaction, and small-model safeguards."""
+
+    request_limit: int = Field(default=40, gt=0)
+    tool_calls_limit: int = Field(default=80, gt=0)
+    max_read_lines: int = Field(default=400, gt=0)
+    max_read_chars: int = Field(default=24_000, gt=0)
+    max_command_output_chars: int = Field(default=16_000, gt=0)
+    command_timeout: float = Field(default=30.0, gt=0.0)
+    persist_cwd: bool = True
+    compact_at_fraction: float = Field(default=0.70, gt=0.0, le=1.0)
+    compact_target_fraction: float = Field(default=0.50, gt=0.0, le=1.0)
+    compaction_strategy: Literal["clear", "sliding_window", "summarize"] = "clear"
+    keep_pairs: int = Field(default=6, ge=0)
+    keep_messages: int = Field(default=16, gt=0)
+    deduplicate_file_reads: bool = True
+    clamp_oversized_messages: bool = True
+    detect_loops: bool = True
+    repair_tool_arguments: bool = True
+    report_tool_errors: bool = True
+    report_stale_files: bool = True
+    report_remaining_budget: bool = True
+    wrap_up_at_limits: bool = True
+    require_verification: bool = True
+    goal_reanchor: bool = True
+    tool_budget_total: int | None = Field(default=None, gt=0)
+    repo_context: bool = True
+    retry_on_model_errors: bool = True
+    caching: bool = True
+
+
+class PermissionsSettings(BaseModel):
+    """Tool permission mode, rules, and protected path/command guards."""
+
+    mode: PermissionMode = "auto"
+    allow: list[str] = Field(default_factory=list)
+    ask: list[str] = Field(default_factory=list)
+    deny: list[str] = Field(default_factory=list)
+    protected_paths: list[str] = Field(
+        default_factory=lambda: [".git/hooks", ".env", ".env.*", "*.pem", "*.key"]
+    )
+    protected_commands: list[str] = Field(default_factory=list)
+
+
+class SandboxSettings(BaseModel):
+    """Workspace and sandbox isolation configuration."""
+
+    backend: str = "local"
+    working_dir: Path = Field(default_factory=Path.cwd)
+    container_working_dir: str = "/workspace"
+    image: str = "python:3.12-slim"
+    allow_internet_access: bool = False
+    allowed_hosts: list[str] = Field(default_factory=list)
+    mount_project: bool = True
+    cpus: int | None = Field(default=2, gt=0)
+    memory: str | None = "1G"
+    read_only: bool = False
+    authority: Authority = "operator"
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class PluginSettings(BaseModel):
+    """User-provided capability and entry-point plugin configuration."""
+
+    capabilities: list[str | dict[str, dict[str, Any]]] = Field(default_factory=list)
+    entry_point_group: str = "small_coder.plugins"
+    allow_extra_tools: bool = False
+
+
+def default_toml_files() -> list[Path]:
+    """Return standard TOML config paths in lowest-to-highest precedence order."""
+    return [
+        Path.home() / ".config" / "small-coder" / "config.toml",
+        Path("small-coder.toml"),
+    ]
+
+
+class AppSettings(BaseSettings):
+    """Root settings aggregating agent, harness, permissions, sandbox, and plugin config."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="SMALL_CODER_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    agent: AgentSettings = Field(default_factory=AgentSettings)
+    harness: HarnessSettings = Field(default_factory=HarnessSettings)
+    permissions: PermissionsSettings = Field(default_factory=PermissionsSettings)
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    plugins: PluginSettings = Field(default_factory=PluginSettings)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        toml_file = settings_cls.model_config.get("toml_file")
+        sources: list[PydanticBaseSettingsSource] = [
+            init_settings,
+            env_settings,
+            dotenv_settings,
+        ]
+        if toml_file is not None:
+            sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_file))
+        else:
+            existing = [p for p in default_toml_files() if p.is_file()]
+            if existing:
+                sources.append(
+                    TomlConfigSettingsSource(settings_cls, toml_file=existing, deep_merge=True)
+                )
+        sources.append(file_secret_settings)
+        return tuple(sources)
+
+
+def load_settings(
+    config_file: Path | None = None,
+    **overrides: Any,
+) -> AppSettings:
+    """Load settings from optional TOML config, env vars, `.env`, and explicit overrides.
+
+    Args:
+        config_file: Optional path to a TOML settings file.
+        **overrides: Explicit top-level section overrides passed to `AppSettings`.
+
+    Returns:
+        Validated `AppSettings` instance.
+
+    Raises:
+        FileNotFoundError: If an explicit `config_file` does not exist.
+    """
+    if config_file is None:
+        return AppSettings(**overrides)
+    if not config_file.is_file():
+        raise FileNotFoundError(f"Config file not found: {config_file}")
+
+    merged_config = SettingsConfigDict(**AppSettings.model_config)
+    merged_config["toml_file"] = config_file
+    custom_cls = type(
+        "_ConfiguredAppSettings",
+        (AppSettings,),
+        {"model_config": merged_config},
+    )
+    return custom_cls(**overrides)
