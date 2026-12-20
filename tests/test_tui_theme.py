@@ -1,0 +1,44 @@
+"""Tests for the flat pi-inspired TUI theme palette and style map."""
+
+from __future__ import annotations
+
+from small_coder.tui_theme import DEFAULT_PALETTE, TuiPalette, build_tui_style
+
+
+def test_default_palette_defines_semantic_colors() -> None:
+    palette = TuiPalette()
+    assert palette.text.startswith("#")
+    assert palette.accent.startswith("#")
+    assert palette.ok != palette.error
+    assert palette == DEFAULT_PALETTE
+
+
+def test_build_tui_style_covers_fullscreen_classes() -> None:
+    style = build_tui_style()
+    class_names = {rule[0] for rule in style.style_rules}
+    expected = {
+        "header",
+        "footer",
+        "editor.border",
+        "editor.title",
+        "transcript",
+        "transcript.user",
+        "transcript.assistant",
+        "transcript.tool",
+        "transcript.ok",
+        "transcript.error",
+        "transcript.diff.add",
+        "transcript.diff.del",
+        "transcript.diff.hunk",
+        "approval.border",
+        "approval.title",
+    }
+    assert expected.issubset(class_names)
+
+
+def test_build_tui_style_uses_custom_palette() -> None:
+    palette = TuiPalette(accent="#ff0000", bar_bg="#010203")
+    style = build_tui_style(palette)
+    rules = dict(style.style_rules)
+    assert "#ff0000" in rules["transcript.user"]
+    assert "bg:#010203" in rules["footer"]
