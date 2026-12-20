@@ -233,10 +233,6 @@ def format_status_bar_lines(state: SessionStatusState, *, width: int) -> tuple[s
     return format_footer_line(state, width=width), _SHORTCUTS_TEXT[:width]
 
 
-def _html_escape(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
 def _approval_choice_for_key(key: str, *, person_only: bool) -> ApprovalOutcome | None:
     lower = key.lower()
     if key in (Keys.ControlM, Keys.ControlJ, Keys.Enter, "\r", "\n") or lower == "y":
@@ -576,14 +572,16 @@ class FullScreenTUI:
             focusable=True,
             show_cursor=False,
         )
-        self.approval_panel = Frame(
-            body=Window(
-                self.approval_control,
-                wrap_lines=True,
-                height=Dimension(min=1, max=28),
-            ),
-            title=" Permission Required ",
-            style="class:approval",
+        self.approval_panel = HSplit(
+            [
+                Window(height=1, char="─", style="class:approval.border"),
+                Window(
+                    self.approval_control,
+                    wrap_lines=True,
+                    height=Dimension(min=1, max=28),
+                ),
+                Window(height=1, char="─", style="class:approval.border"),
+            ]
         )
         self.header_window = Window(
             FormattedTextControl(self._header_fragments),
@@ -606,34 +604,31 @@ class FullScreenTUI:
             style="class:footer",
         )
         self.layout = Layout(
-            FloatContainer(
-                content=HSplit(
-                    [
-                        self.header_window,
-                        self.transcript_window,
-                        ConditionalContainer(
-                            content=self.approval_panel,
-                            filter=Condition(lambda: self._pending_approval is not None),
-                        ),
-                        FloatContainer(
-                            content=self.editor_frame,
-                            floats=[
-                                Float(
-                                    xcursor=True,
-                                    ycursor=True,
-                                    transparent=True,
-                                    content=CompletionsMenu(
-                                        max_height=10,
-                                        scroll_offset=1,
-                                        extra_filter=has_focus(self.editor.buffer),
-                                    ),
-                                )
-                            ],
-                        ),
-                        self.footer_window,
-                    ]
-                ),
-                floats=[],
+            HSplit(
+                [
+                    self.header_window,
+                    self.transcript_window,
+                    ConditionalContainer(
+                        content=self.approval_panel,
+                        filter=Condition(lambda: self._pending_approval is not None),
+                    ),
+                    FloatContainer(
+                        content=self.editor_frame,
+                        floats=[
+                            Float(
+                                xcursor=True,
+                                ycursor=True,
+                                transparent=True,
+                                content=CompletionsMenu(
+                                    max_height=10,
+                                    scroll_offset=1,
+                                    extra_filter=has_focus(self.editor.buffer),
+                                ),
+                            )
+                        ],
+                    ),
+                    self.footer_window,
+                ]
             ),
             focused_element=self.editor.window,
         )
@@ -849,6 +844,10 @@ class FullScreenTUI:
             self.transcript.add_notice("Turn cancelled (Esc).", tone="ok")
         except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
             self.transcript.add_notice(_error_text(exc, self.settings), tone="error")
+        except Exception as exc:
+            self.transcript.add_notice(
+                f"Unexpected error: {type(exc).__name__}: {exc}", tone="error"
+            )
         else:
             elapsed = time.perf_counter() - started
             self.status.session_usage.incr(result.usage)

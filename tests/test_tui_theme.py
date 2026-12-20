@@ -21,6 +21,8 @@ def test_build_tui_style_covers_fullscreen_classes() -> None:
         "footer",
         "editor.border",
         "editor.title",
+        "text-area",
+        "text-area.prompt",
         "transcript",
         "transcript.user",
         "transcript.assistant",
