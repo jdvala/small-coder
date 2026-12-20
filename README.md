@@ -42,10 +42,10 @@ uv run small-coder --sandbox docker --mode read-only "Review main.py for bugs"
 
 ## Interactive Full-Screen TUI
 
-When stdin and stdout are attached to a terminal, interactive sessions run a flat, pi-inspired full-screen TUI with a minimal header (brand/version, working spinner, separator rule), scrollable transcript, compact bottom approval area, three-line editor, and two-line status footer. Piped stdin, tests, and custom prompt readers keep the plain line-oriented output path.
+When stdin and stdout are attached to a terminal, interactive sessions run a flat, pi-inspired full-screen TUI with a minimal header (brand/version and separator rule), scrollable transcript, compact bottom approval area, three-line editor, and two-line status footer. Piped stdin, tests, and custom prompt readers keep the plain line-oriented output path.
 
 - **Transcript:** streamed assistant text renders markdown (headings, lists, quotes, fenced code, inline formatting, and links) and updates in place; `Ctrl+O` expands/collapses tool output and diffs, and `Ctrl+T` shows/hides thinking blocks. Mouse wheel, `PageUp`/`PageDown` scroll history, while `Ctrl+Home`/`Ctrl+End` jump to the top/bottom.
-- **Editor:** three input lines framed by top/bottom rules; `Enter` sends, `Ctrl+J` inserts a newline, `/` completes slash commands with descriptions, and `@` fuzzy-completes project file paths. Typing while a turn is running queues the next message; `Esc` cancels the turn and returns queued input to the editor.
+- **Editor:** three input lines framed by top/bottom rules; while a turn is running, the top rule splits on the left to show the animated working spinner; `Enter` sends, `Ctrl+J` inserts a newline, `/` completes slash commands with descriptions, and `@` fuzzy-completes project file paths. Typing while a turn is running queues the next message; `Esc` cancels the turn and returns queued input to the editor.
 - **Approvals:** compact prompts appear inline at the bottom above the editor. `y`/`Enter` allows once, `s` allows the same target for the session, `t` allows the tool for the session, `n`/`Esc` denies, and `d` denies with a custom reason. Session-wide grants are disabled for `PERSON ONLY` protected paths/rules.
 - **Slash commands:** `/help`, `/tools`, `/settings`, `/usage`, `/permissions <strict|read-only|auto|full>`, `/diffs`, `/expand`, `/clear`, and `/exit`.
 - **Exit and cancellation:** `Ctrl+C` clears the editor on the first press and exits on a double press; `Ctrl+D` exits when the editor is empty.

@@ -180,10 +180,17 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert tui.header_rule_window.char == "─"
     tui._busy = True
     header_text = "".join(part[1] for part in tui._header_fragments())
-    assert "working" in header_text
+    assert "working" not in header_text
+    top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
+    assert "working" in top_rule
+    assert "───" in top_rule
+    assert top_rule.endswith("─")
     footer_text = "".join(part[1] for part in tui._footer_fragments())
     assert "working" not in footer_text
     tui._busy = False
+    idle_top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
+    assert "working" not in idle_top_rule
+    assert set(idle_top_rule) == {"─"}
     approval_height = cast(Dimension, tui.approval_content_window.height)
     assert approval_height.max == 5
     assert len(tui.approval_panel.children) == 2

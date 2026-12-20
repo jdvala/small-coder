@@ -733,7 +733,11 @@ class FullScreenTUI:
             height=Dimension(weight=1),
             style="class:transcript",
         )
-        self.editor_top_rule = Window(height=1, char="─", style="class:editor.rule")
+        self.editor_top_rule = Window(
+            FormattedTextControl(self._editor_top_rule_fragments),
+            height=1,
+            style="class:editor.rule",
+        )
         self.editor_bottom_rule = Window(height=1, char="─", style="class:editor.rule")
         self.editor_container = HSplit([self.editor_top_rule, self.editor, self.editor_bottom_rule])
         self.footer_window = Window(
@@ -789,23 +793,23 @@ class FullScreenTUI:
             return shutil.get_terminal_size((100, 24)).columns
 
     def _header_fragments(self) -> StyleAndTextTuples:
-        brand = "small-coder"
-        version = f"  v{__version__}"
-        fragments: StyleAndTextTuples = [
-            _text_fragment("header", brand),
-            _text_fragment("header.dim", version),
+        return [
+            _text_fragment("header", "small-coder"),
+            _text_fragment("header.dim", f"  v{__version__}"),
         ]
-        if self._busy:
-            width = max(20, self._term_width())
-            status = f"{_SPINNER_FRAMES[self._spinner_index]} working"
-            pad = max(2, width - len(brand) - len(version) - len(status) - 1)
-            fragments.extend(
-                [
-                    _text_fragment("header.dim", " " * pad),
-                    _text_fragment("header.status", status),
-                ]
-            )
-        return fragments
+
+    def _editor_top_rule_fragments(self) -> StyleAndTextTuples:
+        width = max(10, self._term_width())
+        if not self._busy:
+            return [_text_fragment("editor.rule", "─" * width)]
+        left_rule = "───"
+        status = f" {_SPINNER_FRAMES[self._spinner_index]} working "
+        right_width = max(1, width - len(left_rule) - len(status))
+        return [
+            _text_fragment("editor.rule", left_rule),
+            _text_fragment("editor.status", status),
+            _text_fragment("editor.rule", "─" * right_width),
+        ]
 
     def _footer_fragments(self) -> StyleAndTextTuples:
         width = max(20, self._term_width())
