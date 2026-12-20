@@ -335,3 +335,24 @@ def test_strict_mode_blocks_protected_path_even_after_tool_session_grant(tmp_pat
         "write_file:a.txt:person_only=False",
         "write_file:.env:person_only=True",
     ]
+
+
+@pytest.mark.anyio
+async def test_deferred_handler_reuses_tool_grant_within_same_batch(tmp_path: Path) -> None:
+    state = PermissionSessionState()
+    seen: list[str] = []
+
+    async def approver(info: ApprovalPromptInfo) -> ApprovalOutcome:
+        seen.append(f"{info.call.tool_name}:{info.subject}")
+        return ApprovalOutcome(approved=True, scope="tool")
+
+    handler = make_deferred_approval_handler(approver, state=state, working_dir=tmp_path)
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    c1 = ToolCallPart("read_file", {"path": "a.txt"}, tool_call_id="c1")
+    c2 = ToolCallPart("read_file", {"path": "b.txt"}, tool_call_id="c2")
+    req = DeferredToolRequests(approvals=[c1, c2])
+
+    res = await handler(ctx, req, "tok")
+    assert seen == ["read_file:a.txt"]
+    assert isinstance(res.approvals["c1"], ToolApproved)
+    assert isinstance(res.approvals["c2"], ToolApproved)

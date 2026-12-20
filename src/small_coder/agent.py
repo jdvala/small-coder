@@ -318,11 +318,14 @@ def build_agent(
 ) -> Agent[Any, str]:
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
     resolved = settings or AppSettings()
+    model_settings = build_model_settings(resolved.agent)
+    if resolved.permissions.mode != "full":
+        model_settings["parallel_tool_calls"] = False
     return Agent(
         model if model is not None else build_model(resolved.agent),
         name="small_coder",
         instructions=SMALL_MODEL_INSTRUCTIONS,
-        model_settings=build_model_settings(resolved.agent),
+        model_settings=model_settings,
         capabilities=build_capabilities(
             resolved,
             approver=approver,

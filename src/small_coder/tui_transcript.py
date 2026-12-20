@@ -120,7 +120,9 @@ def _inline_fragments(
         elif match.group("strike") is not None:
             fragments.extend(
                 _inline_fragments(
-                    match.group("strike") or "", base="transcript.faint", depth=depth + 1
+                    match.group("strike") or "",
+                    base="transcript.assistant.faint",
+                    depth=depth + 1,
                 )
             )
         elif match.group("link_text") is not None:
@@ -128,7 +130,7 @@ def _inline_fragments(
             url = match.group("link_url") or ""
             fragments.append(_frag("transcript.link", label))
             if url:
-                fragments.append(_frag("transcript.dim", f" ({url})"))
+                fragments.append(_frag("transcript.assistant.dim", f" ({url})"))
         else:
             inner = match.group("em_star") or match.group("em_under") or ""
             fragments.extend(_inline_fragments(inner, base="transcript.emphasis", depth=depth + 1))
@@ -183,7 +185,14 @@ def _render_markdown(text: str) -> list[StyledLine]:
 
 
 def _render_assistant(entry: TranscriptEntry) -> list[StyledLine]:
-    return _render_markdown(entry.text)
+    lines = _render_markdown(entry.text)
+    rendered: list[StyledLine] = []
+    for index, line in enumerate(lines):
+        prefix = " ▎ ✦ " if index == 0 else " ▎   "
+        rendered.append(
+            [_frag("transcript.assistant.bar", prefix), *line, _frag("transcript.assistant", " ")]
+        )
+    return rendered
 
 
 def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[StyledLine]:
@@ -204,8 +213,12 @@ def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[Sty
     return lines
 
 
+def _tool_display_name(name: str) -> str:
+    return "Command" if name == "run_command" else name
+
+
 def _render_tool_call(entry: TranscriptEntry) -> list[StyledLine]:
-    name = entry.tool_name or "tool"
+    name = _tool_display_name(entry.tool_name or "tool")
     detail = entry.text or name
     return [
         [
@@ -241,7 +254,7 @@ def _tool_result_detail(entry: TranscriptEntry) -> str:
 def _render_tool_result(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
     mark = "✓" if entry.ok else "✗"
     mark_style = "transcript.ok" if entry.ok else "transcript.error"
-    name = entry.tool_name or entry.title or "tool"
+    name = _tool_display_name(entry.tool_name or entry.title or "tool")
     name_style = "transcript.tool" if entry.ok else "transcript.error"
     detail = _tool_result_detail(entry)
     summary = _tool_result_summary(entry)
@@ -525,15 +538,12 @@ class TranscriptState:
 
     def render_lines_with_sources(self) -> list[tuple[int | None, StyledLine]]:
         rows: list[tuple[int | None, StyledLine]] = []
-        compact_kinds = ("thinking", "tool_call", "tool_result", "diff")
+        compact_kinds = ("tool_call", "tool_result", "diff")
         prev_entry: TranscriptEntry | None = None
         for index, entry in enumerate(self.entries):
             entry_lines = self.render_entry(entry)
             if not entry_lines:
                 continue
-            below_user_thinking = (
-                prev_entry is not None and prev_entry.kind == "user" and entry.kind == "thinking"
-            )
             compact_pair = (
                 prev_entry is not None
                 and prev_entry.kind in compact_kinds
@@ -541,7 +551,7 @@ class TranscriptState:
                 and len(entry_lines) <= 2
                 and not self._is_expanded(prev_entry)
             )
-            if rows and not below_user_thinking and not compact_pair:
+            if rows and not compact_pair:
                 rows.append((None, []))
             for entry_line in entry_lines:
                 rows.append((index, entry_line))

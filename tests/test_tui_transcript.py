@@ -46,7 +46,7 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript = TranscriptState()
     transcript.add_tool_call("run_command", "pytest -q", call_id="c1")
     running = _plain(transcript.render_lines())
-    assert "▶ Ran run_command" in running
+    assert "▶ Ran Command" in running
     assert "└─ pytest -q · running" in running
 
     transcript.add_tool_result(
@@ -61,9 +61,9 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript.add_diff("app.py", diff)
 
     collapsed = _plain(transcript.render_lines())
-    assert "▶ Ran run_command" not in collapsed
+    assert "▶ Ran Command" not in collapsed
     assert collapsed == (
-        "  ✓ Ran run_command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
+        "  ✓ Ran Command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
     )
     assert "+new" not in collapsed
 
@@ -217,7 +217,9 @@ def test_user_thinking_tool_and_assistant_render_with_distinct_lanes() -> None:
     assert " ▎   please" in rendered
     assert "  ┆ checking layout" in rendered
     assert "    │ line 1" in rendered
+    assert " ▎ ✦ Done." in rendered
     assert "class:transcript.user.text" in styles
+    assert "class:transcript.assistant.bar" in styles
     assert "class:transcript.thinking" in styles
     assert "class:transcript.tool.rail" in styles
     assert "class:transcript.tool.body" in styles
@@ -229,6 +231,6 @@ def test_start_thinking_renders_immediately_below_user_prompt() -> None:
     transcript.add_user("Hi")
     transcript.start_thinking()
     rendered = _plain(transcript.render_lines())
-    assert rendered == " ▎ ❯ Hi \n  ▸ ✦ Thinking..."
+    assert rendered == " ▎ ❯ Hi \n\n  ▸ ✦ Thinking..."
     transcript.add_thinking_delta("plan")
     assert "  ▸ ✦ Thinking (4 chars)" in _plain(transcript.render_lines())

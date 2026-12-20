@@ -436,6 +436,24 @@ def _record_session_grant(
         state.allowed_tools.add(tool_name)
 
 
+def _batch_grant_scope(
+    state: PermissionSessionState | None,
+    conversation_id: str | None,
+    call: ToolCallPart,
+    info: ApprovalPromptInfo,
+) -> ApprovalScope | None:
+    if state is None or info.person_only:
+        return None
+    if call.tool_name in state.allowed_tools:
+        return "tool"
+    if (
+        RememberedApproval(conversation_id, call.tool_name, info.subject)
+        in state.remembered_targets
+    ):
+        return "target"
+    return None
+
+
 def make_deferred_approval_handler(
     approver: AnyApprover,
     *,
@@ -456,6 +474,14 @@ def make_deferred_approval_handler(
 
         for call in requests.approvals:
             info = _build_prompt_info(call, requests, perm_by_id, working_dir)
+            batch_scope = _batch_grant_scope(state, ctx.conversation_id, call, info)
+            if batch_scope is not None:
+                approvals[call.tool_call_id] = ToolApproved()
+                metadata[call.tool_call_id] = approval_metadata(
+                    "person", remember=(batch_scope == "target")
+                )
+                continue
+
             outcome = await _invoke_approver(approver, info)
             if not outcome.approved:
                 approvals[call.tool_call_id] = ToolDenied(

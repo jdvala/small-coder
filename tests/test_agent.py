@@ -292,3 +292,24 @@ def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
     ]
     assert tracked_refs
     assert tracked_refs[-1].provider == "local"
+
+
+def test_interactive_permissions_disable_parallel_tool_calls(tmp_path: Path) -> None:
+    strict_agent = build_agent(
+        AppSettings(
+            _env_file=None,
+            sandbox=SandboxSettings(working_dir=tmp_path),
+            permissions=PermissionsSettings(mode="read-only"),
+        )
+    )
+    full_agent = build_agent(
+        AppSettings(
+            _env_file=None,
+            sandbox=SandboxSettings(working_dir=tmp_path),
+            permissions=PermissionsSettings(mode="full"),
+        )
+    )
+    assert isinstance(strict_agent.model_settings, dict)
+    assert strict_agent.model_settings.get("parallel_tool_calls") is False
+    assert isinstance(full_agent.model_settings, dict)
+    assert "parallel_tool_calls" not in full_agent.model_settings

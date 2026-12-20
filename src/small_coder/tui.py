@@ -84,6 +84,7 @@ from small_coder.settings import AppSettings, SandboxSettings, permission_mode_l
 from small_coder.tui_theme import build_tui_style
 from small_coder.tui_transcript import (
     StyledLine,
+    TranscriptEntry,
     TranscriptState,
     wrap_styled_lines,
 )
@@ -444,16 +445,17 @@ class TranscriptControl(UIControl):
             if not (0 <= target < len(wrapped)):
                 return []
             line = wrapped[target]
+            source = self._line_sources[target] if target < len(self._line_sources) else None
+            entry = self.transcript.entries[source] if source is not None else None
             bounds = self._selection_bounds()
-            if bounds is None:
-                return cast(StyleAndTextTuples, line)
-            (start_line, start_char), (end_line, end_char) = bounds
-            if not (start_line <= target <= end_line):
-                return cast(StyleAndTextTuples, line)
-            text = _line_text(line)
-            left = start_char if target == start_line else 0
-            right = end_char if target == end_line else len(text)
-            return cast(StyleAndTextTuples, _highlight_line(line, left, right))
+            if bounds is not None:
+                (start_line, start_char), (end_line, end_char) = bounds
+                if start_line <= target <= end_line:
+                    text = _line_text(line)
+                    left = start_char if target == start_line else 0
+                    right = end_char if target == end_line else len(text)
+                    line = _highlight_line(line, left, right)
+            return cast(StyleAndTextTuples, _pad_block_line(line, width, entry))
 
         return UIContent(
             get_line=get_line,
@@ -738,6 +740,17 @@ def _line_text(line: StyledLine) -> str:
     return "".join(text for _, text in line)
 
 
+def _pad_block_line(line: StyledLine, width: int, entry: TranscriptEntry | None) -> StyledLine:
+    """Pad user and assistant lines to `width` so their background renders as a full block."""
+    if entry is None or entry.kind not in ("user", "assistant"):
+        return line
+    used = sum(get_cwidth(text) for _, text in line)
+    if used >= width:
+        return line
+    style = "class:transcript.user.text" if entry.kind == "user" else "class:transcript.assistant"
+    return [*line, (style, " " * (width - used))]
+
+
 def _highlight_line(line: StyledLine, start: int, end: int) -> StyledLine:
     """Apply the selection style to character columns [start, end) of a line."""
     highlighted: StyledLine = []
@@ -759,16 +772,15 @@ def _highlight_line(line: StyledLine, start: int, end: int) -> StyledLine:
 def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     tool = info.call.tool_name
     subject = " ".join(info.subject.splitlines()).strip()
-    if len(subject) > 64:
-        subject = f"{subject[:61]}..."
-    fragments: StyleAndTextTuples = [
+    if len(subject) > 96:
+        subject = f"{subject[:93]}..."
+    heading = f"Protected Command - `{tool}`" if info.person_only else f"Allow - `{tool}`"
+    return [
         _text_fragment("approval.border", " ▎ "),
-        _text_fragment("approval.title", f"{'Protected' if info.person_only else 'Allow'}  {tool}"),
-        _text_fragment("approval.subject", f"  {subject}"),
+        _text_fragment("approval.title", heading),
+        _text_fragment("approval.border", "\n ▎ "),
+        _text_fragment("approval.subject", subject),
     ]
-    if info.person_only:
-        fragments.append(_text_fragment("approval.badge", "  (person only)"))
-    return fragments
 
 
 def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
@@ -869,7 +881,7 @@ class FullScreenTUI:
         self.approval_content_window = Window(
             self.approval_control,
             wrap_lines=False,
-            height=Dimension.exact(1),
+            height=Dimension.exact(2),
             dont_extend_height=True,
             style="class:approval",
         )
@@ -1052,11 +1064,25 @@ class FullScreenTUI:
         if not self._busy:
             return [_text_fragment("editor.rule", "─" * width)]
         left_rule = "───"
-        status = f" {_SPINNER_FRAMES[self._spinner_index]} working "
-        right_width = max(1, width - len(left_rule) - len(status))
+        label = "Working"
+        spinner = f" {_SPINNER_FRAMES[self._spinner_index]} "
+        sweep = self._spinner_index % (len(label) + 2)
+        status_fragments: StyleAndTextTuples = [_text_fragment("editor.status", spinner)]
+        for index, char in enumerate(label):
+            distance = abs(index - sweep)
+            if distance == 0:
+                style = "editor.status.glow"
+            elif distance == 1:
+                style = "editor.status"
+            else:
+                style = "editor.status.dim"
+            status_fragments.append(_text_fragment(style, char))
+        status_fragments.append(_text_fragment("editor.status", " "))
+        status_len = len(spinner) + len(label) + 1
+        right_width = max(1, width - len(left_rule) - status_len)
         return [
             _text_fragment("editor.rule", left_rule),
-            _text_fragment("editor.status", status),
+            *status_fragments,
             _text_fragment("editor.rule", "─" * right_width),
         ]
 

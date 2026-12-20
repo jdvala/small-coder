@@ -117,7 +117,7 @@ def test_transcript_control_follows_tail_and_supports_scrollback() -> None:
 
     content = control.create_content(width=40, height=2)
     assert content.line_count == 2
-    bottom = [content.get_line(i)[0][1] for i in range(content.line_count)]
+    bottom = ["".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)]
     assert "four" in "".join(bottom) or "five" in "".join(bottom)
 
     control.scroll_up(2)
@@ -180,26 +180,36 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert tui.header_rule_window.char == "─"
     tui._busy = True
     header_text = "".join(part[1] for part in tui._header_fragments())
-    assert "working" not in header_text
+    assert "Working" not in header_text
     assert "╭─╮┌┬┐┌─┐" in header_text and "┌─┐┌─┐┌┬┐┌─┐┬─┐" in header_text
     assert "/help" in header_text
     assert "/permissions" in header_text
     assert "Enter send" in header_text
     assert tui.settings.agent.model in header_text
     assert "strict" in header_text
-    top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
-    assert "working" in top_rule
+    top_rule_fragments = tui._editor_top_rule_fragments()
+    top_rule = "".join(part[1] for part in top_rule_fragments)
+    assert "Working" in top_rule
     assert "───" in top_rule
     assert top_rule.endswith("─")
+    glow_chars_0 = [part[1] for part in top_rule_fragments if part[0] == "class:editor.status.glow"]
+    tui._spinner_index = 2
+    glow_chars_2 = [
+        part[1]
+        for part in tui._editor_top_rule_fragments()
+        if part[0] == "class:editor.status.glow"
+    ]
+    assert glow_chars_0 == ["W"]
+    assert glow_chars_2 == ["r"]
     footer_text = "".join(part[1] for part in tui._footer_fragments())
-    assert "working" not in footer_text
+    assert "Working" not in footer_text
     tui._busy = False
     idle_top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
-    assert "working" not in idle_top_rule
+    assert "Working" not in idle_top_rule
     assert set(idle_top_rule) == {"─"}
     approval_height = cast(Dimension, tui.approval_content_window.height)
-    assert approval_height.min == 1
-    assert approval_height.max == 1
+    assert approval_height.min == 2
+    assert approval_height.max == 2
     assert len(tui.approval_panel.children) == 2
     editor_height = cast(Dimension, tui.editor.window.height)
     assert editor_height.min == 3
@@ -328,8 +338,7 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     )
     fragments = _approval_fragments(info)
     text = "".join(part[1] for part in fragments)
-    assert "\n" not in text
-    assert "Allow  write_file  app.py" in text
+    assert text.splitlines() == [" ▎ Allow - `write_file`", " ▎ app.py"]
 
     hint = "".join(part[1] for part in _approval_hint_fragments(info))
     assert "Enter/y" in hint
@@ -338,15 +347,15 @@ def test_compact_approval_fragments_and_person_only_hint() -> None:
     assert "All write_file" in hint
 
     protected = ApprovalPromptInfo(
-        call=info.call,
-        action=info.action,
-        subject=".env",
+        call=ToolCallPart("run_command", {"command": "rm -rf .env"}),
+        action="command",
+        subject="rm -rf .env",
         reason=info.reason,
         person_only=True,
     )
     protected_text = "".join(part[1] for part in _approval_fragments(protected))
-    assert "\n" not in protected_text
-    assert "Protected  write_file  .env  (person only)" in protected_text
+    assert protected_text.splitlines() == [" ▎ Protected Command - `run_command`", " ▎ rm -rf .env"]
+    assert "person only" not in protected_text
     protected_hint = "".join(part[1] for part in _approval_hint_fragments(protected))
     assert "Enter/y" in protected_hint
     assert "This target" not in protected_hint
@@ -436,8 +445,8 @@ def test_transcript_drag_selects_and_copies_text() -> None:
     control = TranscriptControl(transcript, on_copy=copied.append)
     content = control.create_content(width=60, height=10)
     rows = ["".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)]
-    first = next(i for i, text in enumerate(rows) if text == "alpha beta")
-    second = next(i for i, text in enumerate(rows) if text == "second line")
+    first = next(i for i, text in enumerate(rows) if "alpha beta" in text)
+    second = next(i for i, text in enumerate(rows) if "second line" in text)
 
     def mouse(event_type: MouseEventType, x: int, y: int) -> None:
         control.mouse_handler(
@@ -449,25 +458,25 @@ def test_transcript_drag_selects_and_copies_text() -> None:
             )
         )
 
-    mouse(MouseEventType.MOUSE_DOWN, 0, first)
-    mouse(MouseEventType.MOUSE_MOVE, 4, first)
+    mouse(MouseEventType.MOUSE_DOWN, 5, first)
+    mouse(MouseEventType.MOUSE_MOVE, 9, first)
     content = control.create_content(width=60, height=10)
     highlighted = "".join(
         part[1] for part in content.get_line(first) if part[0] == "class:transcript.selected"
     )
     assert highlighted == "alph"
-    mouse(MouseEventType.MOUSE_UP, 5, first)
+    mouse(MouseEventType.MOUSE_UP, 10, first)
     assert copied[-1] == "alpha"
 
-    mouse(MouseEventType.MOUSE_DOWN, 0, second)
-    mouse(MouseEventType.MOUSE_MOVE, 1, second)
-    mouse(MouseEventType.MOUSE_UP, 1, second)
-    assert copied[-1] == "s"
-
-    mouse(MouseEventType.MOUSE_DOWN, 6, first)
+    mouse(MouseEventType.MOUSE_DOWN, 5, second)
     mouse(MouseEventType.MOUSE_MOVE, 6, second)
     mouse(MouseEventType.MOUSE_UP, 6, second)
-    assert copied[-1] == "beta\nsecond"
+    assert copied[-1] == "s"
+
+    mouse(MouseEventType.MOUSE_DOWN, 11, first)
+    mouse(MouseEventType.MOUSE_MOVE, 11, second)
+    mouse(MouseEventType.MOUSE_UP, 11, second)
+    assert copied[-1] == "beta \n ▎   second"
 
 
 def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None:
@@ -480,3 +489,19 @@ def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None
     tui = FullScreenTUI(settings, history=InMemoryHistory())
     tui._copy_selection("selected text")
     assert copied == ["selected text"]
+
+
+def test_user_and_assistant_lines_pad_to_full_block_width() -> None:
+    transcript = TranscriptState()
+    transcript.add_user("hi")
+    transcript.add_assistant_delta("hello")
+    control = TranscriptControl(transcript)
+    content = control.create_content(width=30, height=6)
+
+    rows = [content.get_line(i) for i in range(content.line_count)]
+    user_row = next(row for row in rows if "hi" in "".join(part[1] for part in row))
+    assistant_row = next(row for row in rows if "hello" in "".join(part[1] for part in row))
+    assert sum(len(part[1]) for part in user_row) == 30
+    assert sum(len(part[1]) for part in assistant_row) == 30
+    assert user_row[-1][0] == "class:transcript.user.text"
+    assert assistant_row[-1][0] == "class:transcript.assistant"
