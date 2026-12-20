@@ -36,6 +36,7 @@ from small_coder.tui import (
     format_footer_lines,
     format_sandbox_label,
     list_project_files,
+    run_fullscreen_repl,
 )
 from small_coder.tui_transcript import TranscriptState
 
@@ -576,3 +577,118 @@ def test_ctrl_p_safeguards_view_scrolls_and_toggles(tmp_path: Path) -> None:
     assert "parallel_tool_calls" in bottom_text
 
     assert tui.toggle_safeguards() is False
+
+
+@pytest.mark.anyio
+async def test_run_fullscreen_repl_destroys_sandbox_ref_on_exit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    destroyed: list[WorkspaceRef] = []
+    ref = WorkspaceRef(provider="apple-container", id="c-exit")
+
+    async def fake_run(self: FullScreenTUI) -> None:
+        self._on_workspace_ref(ref)
+
+    def fake_destroyer(_sandbox: SandboxSettings) -> Any:
+        async def _destroy(target: WorkspaceRef) -> bool:
+            destroyed.append(target)
+            return True
+
+        return _destroy
+
+    monkeypatch.setattr(FullScreenTUI, "run", fake_run)
+    monkeypatch.setattr("small_coder.tui.build_workspace_ref_destroyer", fake_destroyer)
+
+    await run_fullscreen_repl(
+        AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
+        agent=cast(Any, object()),
+        history_path=tmp_path / "history.txt",
+    )
+    assert destroyed == [ref]
+
+    destroyed.clear()
+    await run_fullscreen_repl(
+        AppSettings(
+            _env_file=None, sandbox=SandboxSettings(working_dir=tmp_path, keep_sandbox=True)
+        ),
+        agent=cast(Any, object()),
+        history_path=tmp_path / "history.txt",
+    )
+    assert destroyed == []
+
+
+@pytest.mark.anyio
+async def test_tui_reuses_active_workspace_ref_across_turns(tmp_path: Path) -> None:
+    tui = FullScreenTUI(
+        AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
+        history_path=tmp_path / "history.txt",
+    )
+    ref = WorkspaceRef(provider="apple-container", id="c-session")
+    seen_workspaces: list[WorkspaceRef | None] = []
+
+    class FakeResult:
+        output = "ok"
+        usage = RunUsage()
+
+        def all_messages(self) -> list[Any]:
+            return []
+
+    class FakeAgent:
+        async def run(self, *args: Any, **kwargs: Any) -> FakeResult:
+            seen_workspaces.append(kwargs.get("workspace"))
+            if tui.status.active_workspace_ref is None:
+                tui._on_workspace_ref(ref)
+            return FakeResult()
+
+    tui.agent = cast(Any, FakeAgent())
+    await tui._run_turn("first")
+    await tui._run_turn("second")
+    assert seen_workspaces == [None, ref]
+
+
+@pytest.mark.anyio
+async def test_tui_sync_back_command_and_exit_autosync(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[tuple[str, WorkspaceRef]] = []
+    ref = WorkspaceRef(provider="apple-container", id="c-sync")
+
+    def fake_syncer(_sandbox: SandboxSettings) -> Any:
+        async def _sync(target: WorkspaceRef) -> int:
+            events.append(("sync", target))
+            return 2
+
+        return _sync
+
+    def fake_destroyer(_sandbox: SandboxSettings) -> Any:
+        async def _destroy(target: WorkspaceRef) -> bool:
+            events.append(("destroy", target))
+            return True
+
+        return _destroy
+
+    monkeypatch.setattr("small_coder.tui.build_workspace_ref_syncer", fake_syncer)
+    monkeypatch.setattr("small_coder.tui.build_workspace_ref_destroyer", fake_destroyer)
+
+    sandbox = SandboxSettings(backend="apple-container", working_dir=tmp_path)
+    tui = FullScreenTUI(
+        AppSettings(_env_file=None, sandbox=sandbox),
+        history_path=tmp_path / "history.txt",
+    )
+    tui._on_workspace_ref(ref)
+    await tui._sync_back()
+    assert events == [("sync", ref)]
+    assert any("Synced 2 changed file(s)" in e.text for e in tui.transcript.entries)
+
+    events.clear()
+
+    async def fake_run(self: FullScreenTUI) -> None:
+        self._on_workspace_ref(ref)
+
+    monkeypatch.setattr(FullScreenTUI, "run", fake_run)
+    await run_fullscreen_repl(
+        AppSettings(_env_file=None, sandbox=sandbox),
+        agent=cast(Any, object()),
+        history_path=tmp_path / "history.txt",
+    )
+    assert events == [("sync", ref), ("destroy", ref)]

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import io
 import platform
 import sys
+import tarfile
 import warnings
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, MutableSet
 from dataclasses import dataclass, field
 from importlib import import_module
 from importlib.metadata import entry_points as load_metadata_entry_points
@@ -154,27 +156,51 @@ class SyncProjectCapability(AbstractCapability[Any]):
 
     host_dir: Path
     allow_internet_access: bool = False
-    _synced_refs: set[str] = field(default_factory=set, init=False, repr=False)
+    on_status: Callable[[str], None] | None = None
+    synced_refs: MutableSet[str] = field(default_factory=set, repr=False)
+
+    def _emit(self, message: str) -> None:
+        if self.on_status is not None:
+            self.on_status(message)
 
     async def before_run(self, ctx: RunContext[Any]) -> None:
         ws = ctx.workspace
         if ws is None or ws.read_only:
             return
+        initial_ref = ws.ref
+        if (
+            initial_ref is not None
+            and f"{initial_ref.provider}:{initial_ref.id}" in self.synced_refs
+        ):
+            return
+        self._emit("Starting sandbox...")
         await ws.working_dir()
         ref = ws.ref
         key = f"{ref.provider}:{ref.id}" if ref is not None else "default"
-        if key in self._synced_refs:
+        if key in self.synced_refs:
             return
         skip_venv = platform.system() == "Darwin"
-        await sync_workspace_files(ws, self.host_dir, skip_venv=skip_venv)
+        self._emit("Syncing project files to sandbox...")
+        count = await sync_workspace_files(ws, self.host_dir, skip_venv=skip_venv)
+        self._emit(f"Synced {count} files to sandbox.")
         if (
             skip_venv
             and self.allow_internet_access
             and (self.host_dir / "pyproject.toml").is_file()
         ):
+            self._emit("Installing dependencies in sandbox (uv sync)...")
             with contextlib.suppress(Exception):
-                await ws.run("command -v uv >/dev/null 2>&1 && uv sync || true", shell=True)
-        self._synced_refs.add(key)
+                res = await ws.run(
+                    "if command -v uv >/dev/null 2>&1; then uv sync; else exit 127; fi",
+                    shell=True,
+                )
+                if res.exit_code == 0:
+                    self._emit("Sandbox dependencies ready.")
+                elif res.exit_code == 127:
+                    self._emit("uv not found in sandbox image — skipped uv sync.")
+                else:
+                    self._emit(f"Sandbox uv sync failed (exit {res.exit_code}).")
+        self.synced_refs.add(key)
 
 
 @dataclass
@@ -269,6 +295,8 @@ def resolve_workspace(
 
         extra = dict(settings.extra)
         docker_args = list(extra.pop("docker_args", ()))
+        if settings.container_user and "--user" not in docker_args and "-u" not in docker_args:
+            docker_args = ["--user", settings.container_user, *docker_args]
         if settings.mount_project:
             host_dir = Path(settings.working_dir).resolve()
             mode = ":ro" if settings.read_only else ""
@@ -363,6 +391,22 @@ def resolve_workspace(
     )
 
 
+def _build_sync_tar(host_dir: Path, *, skip_venv: bool) -> tuple[bytes, int]:
+    root = host_dir.resolve()
+    buf = io.BytesIO()
+    count = 0
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            if skip_venv and ".venv" in rel.parts:
+                continue
+            tar.add(path, arcname=rel.as_posix(), recursive=False)
+            count += 1
+    return buf.getvalue(), count
+
+
 async def sync_workspace_files(
     workspace: Workspace,
     host_dir: Path,
@@ -371,6 +415,19 @@ async def sync_workspace_files(
 ) -> int:
     """Copy project files from `host_dir` into an unmounted sandbox `workspace`."""
     root = host_dir.resolve()
+    archive_name = ".small_coder_sync.tar.gz"
+    try:
+        archive_bytes, count = _build_sync_tar(root, skip_venv=skip_venv)
+        await workspace.write_bytes(archive_name, archive_bytes)
+        result = await workspace.run(
+            f"tar -xzf {archive_name} && rm -f {archive_name}",
+            shell=True,
+        )
+        if result.exit_code == 0:
+            return count
+    except Exception:
+        pass
+
     copied = 0
     for path in sorted(root.rglob("*")):
         if not path.is_file():
@@ -381,6 +438,95 @@ async def sync_workspace_files(
         await workspace.write_bytes(rel.as_posix(), path.read_bytes())
         copied += 1
     return copied
+
+
+_SYNC_BACK_EXCLUDES = (
+    ".venv",
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".small_coder_sync.tar.gz",
+    ".small_coder_sync_back.tar.gz",
+)
+_SYNC_BACK_SKIP_PARTS = frozenset(
+    {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+)
+
+
+def needs_project_sync(settings: SandboxSettings) -> bool:
+    """Return True when the sandbox copies host files in instead of bind-mounting."""
+    return (
+        settings.backend in ("apple-container", "smol")
+        and settings.mount_project
+        and not settings.read_only
+    )
+
+
+def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> int:
+    changed = 0
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            rel = Path(member.name)
+            if rel.is_absolute() or any(part in _SYNC_BACK_SKIP_PARTS for part in rel.parts):
+                continue
+            if rel.name.startswith(".small_coder_sync"):
+                continue
+            target = (root / rel).resolve()
+            if not target.is_relative_to(root):
+                continue
+            extracted = tar.extractfile(member)
+            if extracted is None:
+                continue
+            data = extracted.read()
+            if target.is_file() and target.read_bytes() == data:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            changed += 1
+    return changed
+
+
+async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> int:
+    """Copy modified or new files from a sandbox `workspace` back into `host_dir`."""
+    root = host_dir.resolve()
+    archive_name = ".small_coder_sync_back.tar.gz"
+    excludes = " ".join(f"--exclude='{pat}'" for pat in _SYNC_BACK_EXCLUDES)
+    result = await workspace.run(
+        f"tar {excludes} -czf {archive_name} .",
+        shell=True,
+    )
+    if result.exit_code != 0:
+        raise PluginError(
+            f"Failed to archive sandbox files (exit {result.exit_code}): {result.stderr.strip()}"
+        )
+    try:
+        archive_bytes = await workspace.read_bytes(archive_name)
+    finally:
+        with contextlib.suppress(Exception):
+            await workspace.run(f"rm -f {archive_name}", shell=True)
+    return _extract_changed_tar_files(archive_bytes, root)
+
+
+async def sync_back_workspace_ref(
+    capability: AbstractCapability[Any],
+    ref: WorkspaceRef | None,
+    host_dir: Path,
+) -> int:
+    """Resolve `ref` on `capability` and copy changed files back to `host_dir`."""
+    if ref is None:
+        return 0
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    resolved = capability.get_workspace(ctx, ref=ref)
+    if resolved is None:
+        return 0
+    ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
+    if ws.read_only:
+        return 0
+    return await sync_back_workspace_files(ws, host_dir)
 
 
 async def warm_workspace(

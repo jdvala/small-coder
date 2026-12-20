@@ -71,7 +71,13 @@ from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
 from rich.console import Console
 
 from small_coder import __version__
-from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.agent import (
+    CORE_TOOL_NAMES,
+    build_agent,
+    build_usage_limits,
+    build_workspace_ref_destroyer,
+    build_workspace_ref_syncer,
+)
 from small_coder.display import format_tool_args, format_usage_summary
 from small_coder.permissions import (
     ApprovalOutcome,
@@ -80,7 +86,7 @@ from small_coder.permissions import (
     PromptApprover,
     build_chunked_diff,
 )
-from small_coder.plugins import PluginError
+from small_coder.plugins import PluginError, needs_project_sync
 from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
 from small_coder.tui_theme import build_tui_style
 from small_coder.tui_transcript import (
@@ -110,7 +116,7 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
 )
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
-    "/permissions <strict|read-only|auto|full> · /expand · /diffs · /exit"
+    "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · /exit"
 )
 _SHORTCUTS_TEXT = (
     "Enter send · Ctrl+J newline · / commands · Esc stop · "
@@ -137,6 +143,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         "Switch permission mode for this session",
     ),
     SlashCommand("/diffs", "", "Show recorded file diffs"),
+    SlashCommand("/sync-back", "", "Copy changed files from sandbox to host"),
     SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
     SlashCommand("/usage", "", "Show cumulative token usage and context %"),
     SlashCommand("/clear", "", "Clear conversation history and transcript"),
@@ -982,6 +989,7 @@ class FullScreenTUI:
         self.settings = settings
         self.permission_state = permission_state or PermissionSessionState()
         self.remembered: set[RememberedApproval] = remembered if remembered is not None else set()
+        self.synced_refs: set[str] = set()
         self.transcript = TranscriptState()
         self.status = SessionStatusState(settings=settings)
         self.history: list[ModelMessage] = []
@@ -1572,6 +1580,7 @@ class FullScreenTUI:
                 usage_limits=self.limits,
                 cancellation_token=token,
                 event_stream_handler=self._stream_events,
+                workspace=self.status.active_workspace_ref,
             )
         except (RunCancelled, asyncio.CancelledError):
             self.transcript.add_notice("Turn cancelled (Esc).", tone="ok")
@@ -1638,6 +1647,10 @@ class FullScreenTUI:
 
     def _on_workspace_ref(self, ref: WorkspaceRef) -> None:
         self.status.active_workspace_ref = ref
+        self._refresh()
+
+    def _on_sandbox_status(self, message: str) -> None:
+        self.transcript.add_notice(message, tone="dim")
         self._refresh()
 
     def _copy_selection(self, text: str) -> None:
@@ -1713,6 +1726,17 @@ class FullScreenTUI:
                     f"{len(diffs)} diff(s) recorded · press Ctrl+O to expand/collapse.",
                     tone="dim",
                 )
+        elif cmd == "/sync-back":
+            if not needs_project_sync(self.settings.sandbox):
+                self.transcript.add_notice(
+                    "Sync-back is only needed for unmounted sandboxes (apple-container, smol).",
+                    tone="dim",
+                )
+            elif self.status.active_workspace_ref is None:
+                self.transcript.add_notice("No active sandbox container yet.", tone="dim")
+            else:
+                self.transcript.add_notice("Syncing changes from sandbox...", tone="dim")
+                asyncio.create_task(self._sync_back())
         else:
             self.transcript.add_notice(
                 f"Unknown command {cmd!r}. Type /help for commands.", tone="error"
@@ -1737,8 +1761,28 @@ class FullScreenTUI:
             remembered=self.remembered,
             permission_state=self.permission_state,
             on_workspace_ref=self._on_workspace_ref,
+            on_sandbox_status=self._on_sandbox_status,
+            synced_refs=self.synced_refs,
         )
         self.transcript.add_notice(f"Permission mode set to {arg}.", tone="dim")
+
+    async def _sync_back(self) -> None:
+        ref = self.status.active_workspace_ref
+        if ref is None:
+            return
+        syncer = build_workspace_ref_syncer(self.settings.sandbox)
+        try:
+            count = await syncer(ref)
+        except Exception as exc:
+            self.transcript.add_notice(f"Sync-back failed: {exc}", tone="error")
+        else:
+            if count == 0:
+                self.transcript.add_notice("No changed files in sandbox.", tone="dim")
+            else:
+                self.transcript.add_notice(
+                    f"Synced {count} changed file(s) from sandbox.", tone="ok"
+                )
+        self._refresh()
 
     async def run(self) -> None:
         await self.app.run_async()
@@ -1766,10 +1810,28 @@ async def run_fullscreen_repl(
             remembered=tui.remembered,
             permission_state=tui.permission_state,
             on_workspace_ref=tui._on_workspace_ref,
+            on_sandbox_status=tui._on_sandbox_status,
+            synced_refs=tui.synced_refs,
         )
     else:
         tui.agent = agent
-    await tui.run()
+    try:
+        await tui.run()
+    finally:
+        ref = tui.status.active_workspace_ref
+        if ref is not None:
+            if needs_project_sync(settings.sandbox):
+                syncer = build_workspace_ref_syncer(settings.sandbox)
+                try:
+                    count = await syncer(ref)
+                except Exception as exc:
+                    print(f"Sync-back failed: {exc}", file=sys.stderr)
+                else:
+                    if count > 0:
+                        print(f"Synced {count} changed file(s) from sandbox.")
+            if not settings.sandbox.keep_sandbox:
+                destroyer = build_workspace_ref_destroyer(settings.sandbox)
+                await destroyer(ref)
 
 
 def should_use_fullscreen(console: Console) -> bool:

@@ -54,8 +54,10 @@ from small_coder.plugins import (
     SyncProjectCapability,
     destroy_workspace_ref,
     load_entry_points,
+    needs_project_sync,
     resolve_capability,
     resolve_workspace,
+    sync_back_workspace_ref,
 )
 from small_coder.settings import AppSettings, HarnessSettings, SandboxSettings
 from small_coder.small_model import (
@@ -111,6 +113,9 @@ class TrackWorkspaceRef(AbstractCapability[Any]):
             self._last_ref = ref
             self.on_ref(ref)
 
+    async def before_run(self, ctx: RunContext[Any]) -> None:
+        self._record(ctx)
+
     async def before_tool_execute(
         self,
         ctx: RunContext[Any],
@@ -139,11 +144,10 @@ class TrackWorkspaceRef(AbstractCapability[Any]):
         return result
 
 
-def build_workspace_ref_destroyer(
+def _resolve_sandbox_capability(
     settings: AppSettings | SandboxSettings,
     entry_points: Mapping[str, Any] | None = None,
-) -> Callable[[WorkspaceRef | None], Awaitable[bool]]:
-    """Build an async cleanup callback that destroys a workspace ref when supported."""
+) -> tuple[SandboxSettings, AbstractCapability[Any]]:
     if isinstance(settings, AppSettings):
         sandbox = settings.sandbox
         ep = (
@@ -154,13 +158,40 @@ def build_workspace_ref_destroyer(
     else:
         sandbox = settings
         ep = entry_points if entry_points is not None else {}
+    return sandbox, resolve_workspace(sandbox, ep)
 
-    workspace_cap = resolve_workspace(sandbox, ep)
+
+def build_workspace_ref_destroyer(
+    settings: AppSettings | SandboxSettings,
+    entry_points: Mapping[str, Any] | None = None,
+) -> Callable[[WorkspaceRef | None], Awaitable[bool]]:
+    """Build an async cleanup callback that destroys a workspace ref when supported."""
+    _, workspace_cap = _resolve_sandbox_capability(settings, entry_points)
 
     async def destroy(ref: WorkspaceRef | None) -> bool:
         return await destroy_workspace_ref(workspace_cap, ref)
 
     return destroy
+
+
+def build_workspace_ref_syncer(
+    settings: AppSettings | SandboxSettings,
+    entry_points: Mapping[str, Any] | None = None,
+) -> Callable[[WorkspaceRef | None], Awaitable[int]]:
+    """Build an async callback that copies modified sandbox files back to the host."""
+    sandbox, workspace_cap = _resolve_sandbox_capability(settings, entry_points)
+    if not needs_project_sync(sandbox):
+
+        async def _noop(ref: WorkspaceRef | None) -> int:
+            del ref
+            return 0
+
+        return _noop
+
+    async def sync(ref: WorkspaceRef | None) -> int:
+        return await sync_back_workspace_ref(workspace_cap, ref, sandbox.working_dir)
+
+    return sync
 
 
 def _build_compaction(settings: AppSettings) -> list[AbstractCapability[Any]]:
@@ -199,6 +230,8 @@ def build_capabilities(
     remembered: MutableSet[RememberedApproval] | None = None,
     permission_state: PermissionSessionState | None = None,
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
+    on_sandbox_status: Callable[[str], None] | None = None,
+    synced_refs: MutableSet[str] | None = None,
 ) -> list[AbstractCapability[Any]]:
     """Build the ordered capability stack for the coding agent."""
     harness = settings.harness
@@ -229,15 +262,13 @@ def build_capabilities(
     capabilities: list[AbstractCapability[Any]] = [
         resolve_workspace(settings.sandbox, entry_points),
     ]
-    if (
-        settings.sandbox.backend in ("apple-container", "smol")
-        and settings.sandbox.mount_project
-        and not settings.sandbox.read_only
-    ):
+    if needs_project_sync(settings.sandbox):
         capabilities.append(
             SyncProjectCapability(
                 host_dir=settings.sandbox.working_dir,
                 allow_internet_access=settings.sandbox.allow_internet_access,
+                on_status=on_sandbox_status,
+                synced_refs=synced_refs if synced_refs is not None else set(),
             )
         )
     capabilities.extend(
@@ -330,6 +361,8 @@ def build_agent(
     remembered: MutableSet[RememberedApproval] | None = None,
     permission_state: PermissionSessionState | None = None,
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
+    on_sandbox_status: Callable[[str], None] | None = None,
+    synced_refs: MutableSet[str] | None = None,
 ) -> Agent[Any, str]:
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
     resolved = settings or AppSettings()
@@ -348,5 +381,7 @@ def build_agent(
             remembered=remembered,
             permission_state=permission_state,
             on_workspace_ref=on_workspace_ref,
+            on_sandbox_status=on_sandbox_status,
+            synced_refs=synced_refs,
         ),
     )
