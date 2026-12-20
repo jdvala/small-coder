@@ -57,7 +57,7 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
 
     collapsed = _plain(transcript.render_lines())
     assert "▶ run_command pytest -q" in collapsed
-    assert "✓ run_command · exit 0 · 1 lines (Ctrl+O to expand)" in collapsed
+    assert "✓ run_command · exit 0 · 1 lines (click to expand)" in collapsed
     assert "✎ app.py +1 −1" in collapsed
     assert "+new" not in collapsed
 
@@ -155,3 +155,36 @@ def test_assistant_markdown_code_fences_render_without_fence_markers() -> None:
     assert "After" in rendered
     code_styles = {style for line in lines for style, _ in line}
     assert "class:transcript.code.block" in code_styles
+
+
+def test_per_entry_click_expands_thinking_and_linked_tool_result() -> None:
+    transcript = TranscriptState()
+    transcript.add_thinking_delta("internal plan")
+    transcript.add_tool_call("read_file", "demo.txt", call_id="r1")
+    transcript.add_tool_result(
+        "read_file demo.txt",
+        "hello\nworld\n",
+        tool_name="read_file",
+        line_count=2,
+        call_id="r1",
+    )
+
+    initial = _plain(transcript.render_lines())
+    assert "internal plan" not in initial
+    assert "hello" not in initial
+
+    thinking_target = transcript.toggle_entry(0)
+    assert thinking_target is not None and thinking_target.kind == "thinking"
+    after_thinking = _plain(transcript.render_lines())
+    assert "internal plan" in after_thinking
+    assert "hello" not in after_thinking
+
+    result_target = transcript.toggle_entry(1)
+    assert result_target is not None and result_target.kind == "tool_result"
+    after_tool = _plain(transcript.render_lines())
+    assert "hello" in after_tool
+    assert "world" in after_tool
+
+    transcript.toggle_entry(1)
+    assert "hello" not in _plain(transcript.render_lines())
+    assert "internal plan" in _plain(transcript.render_lines())

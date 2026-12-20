@@ -373,3 +373,48 @@ def test_transcript_mouse_wheel_scrolls_and_follows_bottom() -> None:
         control.mouse_handler(scroll_down)
     assert control.follow is True
     assert control.scroll_offset == 0
+
+
+def test_transcript_click_toggles_clicked_entry() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta("answer")
+    transcript.add_thinking_delta("reasoning")
+    transcript.add_tool_call("read_file", "demo.txt", call_id="r1")
+    transcript.add_tool_result(
+        "read_file demo.txt", "file body\n", tool_name="read_file", line_count=1, call_id="r1"
+    )
+    control = TranscriptControl(transcript)
+    content = control.create_content(width=60, height=10)
+    assert content.line_count > 0
+
+    def click(y: int) -> None:
+        control.mouse_handler(
+            MouseEvent(
+                position=Point(x=2, y=y),
+                event_type=MouseEventType.MOUSE_DOWN,
+                button=MouseButton.LEFT,
+                modifiers=frozenset(),
+            )
+        )
+
+    line_texts = [
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    ]
+    thinking_row = next(i for i, line in enumerate(line_texts) if "thinking" in line)
+    click(thinking_row)
+    content = control.create_content(width=60, height=10)
+    rendered = "\n".join(
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    )
+    assert "reasoning" in rendered
+
+    line_texts = [
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    ]
+    tool_row = next(i for i, line in enumerate(line_texts) if "▶ read_file demo.txt" in line)
+    click(tool_row)
+    content = control.create_content(width=60, height=10)
+    rendered = "\n".join(
+        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
+    )
+    assert "file body" in rendered
