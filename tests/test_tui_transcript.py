@@ -110,3 +110,48 @@ def test_long_expanded_output_is_bounded() -> None:
     assert "line 199" in rendered
     assert "line 200" not in rendered
     assert "… +60 lines" in rendered
+
+
+def test_assistant_markdown_renders_headings_lists_and_inline_styles() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta(
+        "# Summary\n"
+        "- **bold** and *italic* with `code`\n"
+        "1. see [docs](https://example.com)\n"
+        "> quoted line\n"
+        "---"
+    )
+
+    lines = transcript.render_lines()
+    rendered = _plain(lines)
+    assert "# Summary" not in rendered
+    assert "Summary" in rendered
+    assert "• bold and italic with code" in rendered
+    assert "1. see docs (https://example.com)" in rendered
+    assert "│ quoted line" in rendered
+    assert "`code`" not in rendered
+    assert "**" not in rendered
+    styles = {style for line in lines for style, _ in line}
+    assert "class:transcript.heading" in styles
+    assert "class:transcript.strong" in styles
+    assert "class:transcript.emphasis" in styles
+    assert "class:transcript.code" in styles
+    assert "class:transcript.link" in styles
+    assert "class:transcript.quote" in styles
+    assert "class:transcript.rule" in styles
+
+
+def test_assistant_markdown_code_fences_render_without_fence_markers() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta("Before\n```python\ndef greet():\n    return 'hi'\n```\nAfter")
+
+    lines = transcript.render_lines()
+    rendered = _plain(lines)
+    assert "```" not in rendered
+    assert "python" not in rendered
+    assert "  │ def greet():" in rendered
+    assert "  │     return 'hi'" in rendered
+    assert "Before" in rendered
+    assert "After" in rendered
+    code_styles = {style for line in lines for style, _ in line}
+    assert "class:transcript.code.block" in code_styles
