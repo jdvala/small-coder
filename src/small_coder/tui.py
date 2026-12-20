@@ -1236,6 +1236,7 @@ class FullScreenTUI:
 
     def _start_turn(self, prompt: str) -> None:
         self.transcript.add_user(prompt)
+        self.transcript.start_thinking()
         self._busy = True
         self._cancel_requested = False
         self._current_token = CancellationToken()

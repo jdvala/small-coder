@@ -409,7 +409,7 @@ def test_transcript_click_toggles_clicked_entry() -> None:
     line_texts = [
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
     ]
-    thinking_row = next(i for i, line in enumerate(line_texts) if "thinking" in line)
+    thinking_row = next(i for i, line in enumerate(line_texts) if "Thinking" in line)
     click(thinking_row)
     content = control.create_content(width=60, height=10)
     rendered = "\n".join(

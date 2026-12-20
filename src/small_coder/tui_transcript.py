@@ -151,11 +151,11 @@ def _render_markdown_line(raw: str) -> list[StyledLine]:
     bullet = _BULLET_RE.match(raw)
     if bullet is not None:
         prefix = bullet.group(1).replace("\t", "  ") + "  • "
-        return [[_frag("transcript.dim", prefix), *_inline_fragments(bullet.group(2))]]
+        return [[_frag("transcript.assistant.dim", prefix), *_inline_fragments(bullet.group(2))]]
     ordered = _ORDERED_RE.match(raw)
     if ordered is not None:
         prefix = ordered.group(1).replace("\t", "  ") + f"  {ordered.group(2)} "
-        return [[_frag("transcript.dim", prefix), *_inline_fragments(ordered.group(3))]]
+        return [[_frag("transcript.assistant.dim", prefix), *_inline_fragments(ordered.group(3))]]
     return [_inline_fragments(raw)]
 
 
@@ -170,13 +170,13 @@ def _render_markdown(text: str) -> list[StyledLine]:
         if in_code:
             rendered.append(
                 [
-                    _frag("transcript.dim", "  │ "),
+                    _frag("transcript.assistant.dim", "  │ "),
                     _frag("transcript.code.block", raw),
                 ]
             )
             continue
         if not raw.strip():
-            rendered.append([])
+            rendered.append([_frag("transcript.assistant", "")])
             continue
         rendered.extend(_render_markdown_line(raw))
     return rendered
@@ -189,9 +189,11 @@ def _render_assistant(entry: TranscriptEntry) -> list[StyledLine]:
 def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[StyledLine]:
     chars = len(entry.text)
     if chars == 0:
+        if entry.streaming:
+            return [[_frag("transcript.thinking.header", "  ▸ ✦ Thinking...")]]
         return []
     marker = "▾" if show_thinking else "▸"
-    header = f"  {marker} ✦ thinking ({chars} chars)"
+    header = f"  {marker} ✦ Thinking ({chars} chars)"
     if not show_thinking:
         return [[_frag("transcript.thinking.header", header)]]
     lines: list[StyledLine] = [[_frag("transcript.thinking.header", header)]]
@@ -353,10 +355,21 @@ class TranscriptState:
         if not delta:
             return
         last = self.entries[-1] if self.entries else None
+        if last is not None and last.kind == "thinking" and last.streaming and not last.text:
+            self.entries.pop()
+            last = self.entries[-1] if self.entries else None
         if last is not None and last.kind == "assistant" and last.streaming:
             last.text += delta
             return
         self.entries.append(TranscriptEntry(kind="assistant", text=delta, streaming=True))
+
+    def start_thinking(self) -> TranscriptEntry:
+        last = self.entries[-1] if self.entries else None
+        if last is not None and last.kind == "thinking" and last.streaming:
+            return last
+        entry = TranscriptEntry(kind="thinking", text="", streaming=True)
+        self.entries.append(entry)
+        return entry
 
     def add_thinking_delta(self, delta: str) -> None:
         if not delta:
@@ -512,12 +525,15 @@ class TranscriptState:
 
     def render_lines_with_sources(self) -> list[tuple[int | None, StyledLine]]:
         rows: list[tuple[int | None, StyledLine]] = []
-        compact_kinds = ("tool_call", "tool_result", "diff")
+        compact_kinds = ("thinking", "tool_call", "tool_result", "diff")
         prev_entry: TranscriptEntry | None = None
         for index, entry in enumerate(self.entries):
             entry_lines = self.render_entry(entry)
             if not entry_lines:
                 continue
+            below_user_thinking = (
+                prev_entry is not None and prev_entry.kind == "user" and entry.kind == "thinking"
+            )
             compact_pair = (
                 prev_entry is not None
                 and prev_entry.kind in compact_kinds
@@ -525,7 +541,7 @@ class TranscriptState:
                 and len(entry_lines) <= 2
                 and not self._is_expanded(prev_entry)
             )
-            if rows and not compact_pair:
+            if rows and not below_user_thinking and not compact_pair:
                 rows.append((None, []))
             for entry_line in entry_lines:
                 rows.append((index, entry_line))

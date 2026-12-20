@@ -27,6 +27,7 @@ class TuiPalette:
     approval_pill_bg: str = "#362b30"
     bar_bg: str = "#1b1b19"
     user_bg: str = "#24221f"
+    assistant_bg: str = "#1c1d20"
     bar_fg: str = "#d6d2c9"
     selection_bg: str = "#33312d"
 
@@ -65,14 +66,15 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "transcript": f"bg:default {palette.text}",
         "transcript.user": f"bg:{palette.user_bg} {palette.accent} bold",
         "transcript.user.text": f"bg:{palette.user_bg} {palette.bright}",
-        "transcript.assistant": f"bg:default {palette.bright}",
-        "transcript.heading": f"bg:default {palette.accent} bold",
-        "transcript.strong": f"bg:default {palette.bright} bold",
-        "transcript.emphasis": f"bg:default {palette.text} italic",
-        "transcript.quote": f"bg:default {palette.muted} italic",
-        "transcript.code": f"bg:default {palette.info}",
-        "transcript.code.block": f"bg:default {palette.tool}",
-        "transcript.link": f"bg:default {palette.info} underline",
+        "transcript.assistant": f"bg:{palette.assistant_bg} {palette.bright}",
+        "transcript.assistant.dim": f"bg:{palette.assistant_bg} {palette.muted}",
+        "transcript.heading": f"bg:{palette.assistant_bg} {palette.accent} bold",
+        "transcript.strong": f"bg:{palette.assistant_bg} {palette.bright} bold",
+        "transcript.emphasis": f"bg:{palette.assistant_bg} {palette.text} italic",
+        "transcript.quote": f"bg:{palette.assistant_bg} {palette.muted} italic",
+        "transcript.code": f"bg:{palette.assistant_bg} {palette.info}",
+        "transcript.code.block": f"bg:{palette.assistant_bg} {palette.tool}",
+        "transcript.link": f"bg:{palette.assistant_bg} {palette.info} underline",
         "transcript.dim": f"bg:default {palette.muted}",
         "transcript.faint": f"bg:default {palette.dim} italic",
         "transcript.rule": f"bg:default {palette.dim}",
