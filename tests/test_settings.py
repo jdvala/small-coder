@@ -109,3 +109,7 @@ def test_cross_field_validators_reject_invalid_combinations() -> None:
 
     with pytest.raises(ValidationError, match="allowed_hosts"):
         SandboxSettings(allow_internet_access=False, allowed_hosts=["pypi.org"])
+
+
+def test_no_permission_yolo_label() -> None:
+    assert permission_mode_label(PermissionsSettings(no_permission=True)) == "yolo"

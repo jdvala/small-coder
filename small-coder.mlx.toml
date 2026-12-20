@@ -10,3 +10,6 @@ routine_thinking = "low"
 backend = "apple-container"
 image = "small-coder-sandbox:latest"
 allow_internet_access = true
+
+[permissions]
+no_permission = true
