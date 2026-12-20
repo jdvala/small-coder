@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
+import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
@@ -179,3 +181,26 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
 
     tui._handle_slash("/usage")
     assert any("Session usage:" in entry.text for entry in tui.transcript.entries)
+
+
+@pytest.mark.anyio
+async def test_unexpected_turn_error_is_shown_in_transcript_not_crash(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions={"mode": "full", "ask_every_tool": False},
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+
+    class BoomAgent:
+        async def run(self, *args: Any, **kwargs: Any) -> Any:
+            raise ValueError("boom")
+
+    tui.agent = cast(Any, BoomAgent())
+    tui._busy = True
+    await tui._run_turn("hi")
+
+    assert tui._busy is False
+    assert any(
+        "Unexpected error: ValueError: boom" in entry.text for entry in tui.transcript.entries
+    )
