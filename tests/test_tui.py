@@ -179,9 +179,12 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert tui.app.mouse_support() is True
     assert tui.header_rule_window.char == "─"
     tui._busy = True
-    header_text = "".join(part[1] for part in tui._header_fragments())
+    header_fragments = tui._header_fragments()
+    header_text = "".join(part[1] for part in header_fragments)
     assert "Working" not in header_text
-    assert "╭─╮┌┬┐┌─┐" in header_text and "┌─┐┌─┐┌┬┐┌─┐┬─┐" in header_text
+    assert "▎ ╭─╮  small-coder" in header_text
+    assert "▎ │❯│  minimal 4-tool coding harness" in header_text
+    assert any(part[0] == "class:header.banner.glow" for part in header_fragments)
     assert "/help" in header_text
     assert "/permissions" in header_text
     assert "Enter send" in header_text
