@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -23,6 +24,21 @@ EntryKind = Literal[
 
 _MAX_EXPANDED_LINES = 200
 _MAX_EXPANDED_DIFF_LINES = 120
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_BULLET_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+_ORDERED_RE = re.compile(r"^(\s*)(\d+[.)])\s+(.*)$")
+_FENCE_RE = re.compile(r"^\s*(```|~~~)\s*(\S*)\s*$")
+_RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+_QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
+_INLINE_RE = re.compile(
+    r"(?P<ticks>`+)(?P<code>.+?)(?P=ticks)"
+    r"|\*\*(?P<bold>[^*\n]+?)\*\*"
+    r"|__(?P<bold2>[^_\n]+?)__"
+    r"|~~(?P<strike>[^~\n]+?)~~"
+    r"|\[(?P<link_text>[^\]]+)\]\((?P<link_url>[^)]+)\)"
+    r"|\*(?P<em_star>[^*\n]+?)\*"
+    r"|(?<!\w)_(?P<em_under>[^_\n]+?)_(?!\w)"
+)
 
 
 @dataclass
@@ -70,8 +86,92 @@ def _render_user(entry: TranscriptEntry) -> list[StyledLine]:
     return rendered
 
 
+def _inline_fragments(
+    text: str,
+    *,
+    base: str = "transcript.assistant",
+    depth: int = 0,
+) -> StyledLine:
+    """Render inline markdown spans while preserving unmatched literal text."""
+    if depth > 3:
+        return [_frag(base, text)]
+    fragments: StyledLine = []
+    pos = 0
+    for match in _INLINE_RE.finditer(text):
+        if match.start() > pos:
+            fragments.append(_frag(base, text[pos : match.start()]))
+        if match.group("code") is not None:
+            fragments.append(_frag("transcript.code", match.group("code")))
+        elif match.group("bold") is not None or match.group("bold2") is not None:
+            inner = match.group("bold") or match.group("bold2") or ""
+            fragments.extend(_inline_fragments(inner, base="transcript.strong", depth=depth + 1))
+        elif match.group("strike") is not None:
+            fragments.extend(
+                _inline_fragments(
+                    match.group("strike") or "", base="transcript.faint", depth=depth + 1
+                )
+            )
+        elif match.group("link_text") is not None:
+            label = match.group("link_text") or ""
+            url = match.group("link_url") or ""
+            fragments.append(_frag("transcript.link", label))
+            if url:
+                fragments.append(_frag("transcript.dim", f" ({url})"))
+        else:
+            inner = match.group("em_star") or match.group("em_under") or ""
+            fragments.extend(_inline_fragments(inner, base="transcript.emphasis", depth=depth + 1))
+        pos = match.end()
+    if pos < len(text):
+        fragments.append(_frag(base, text[pos:]))
+    return fragments
+
+
+def _render_markdown_line(raw: str) -> list[StyledLine]:
+    heading = _HEADING_RE.match(raw)
+    if heading is not None:
+        return [_inline_fragments(heading.group(2), base="transcript.heading")]
+    if _RULE_RE.match(raw):
+        return [[_frag("transcript.rule", "  " + "─" * 24)]]
+    quote = _QUOTE_RE.match(raw)
+    if quote is not None:
+        content = _inline_fragments(quote.group(1), base="transcript.quote")
+        return [[_frag("transcript.quote", "  │ "), *content]]
+    bullet = _BULLET_RE.match(raw)
+    if bullet is not None:
+        prefix = bullet.group(1).replace("\t", "  ") + "  • "
+        return [[_frag("transcript.dim", prefix), *_inline_fragments(bullet.group(2))]]
+    ordered = _ORDERED_RE.match(raw)
+    if ordered is not None:
+        prefix = ordered.group(1).replace("\t", "  ") + f"  {ordered.group(2)} "
+        return [[_frag("transcript.dim", prefix), *_inline_fragments(ordered.group(3))]]
+    return [_inline_fragments(raw)]
+
+
+def _render_markdown(text: str) -> list[StyledLine]:
+    rendered: list[StyledLine] = []
+    in_code = False
+    for raw in _split_text_lines(text):
+        fence = _FENCE_RE.match(raw)
+        if fence is not None:
+            in_code = not in_code
+            continue
+        if in_code:
+            rendered.append(
+                [
+                    _frag("transcript.dim", "  │ "),
+                    _frag("transcript.code.block", raw),
+                ]
+            )
+            continue
+        if not raw.strip():
+            rendered.append([])
+            continue
+        rendered.extend(_render_markdown_line(raw))
+    return rendered
+
+
 def _render_assistant(entry: TranscriptEntry) -> list[StyledLine]:
-    return [[_frag("transcript.assistant", line)] for line in _split_text_lines(entry.text)]
+    return _render_markdown(entry.text)
 
 
 def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[StyledLine]:
