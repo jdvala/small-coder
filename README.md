@@ -18,6 +18,8 @@ A minimal, extensible 4-tool coding harness built with **`pydantic-ai`**, **`pyd
 ```bash
 uv sync --dev
 uv run small-coder --help
+uv run small-coder --version
+uv run small-coder --print-config
 ```
 
 Start an interactive REPL against local Ollama `qwen4`:
@@ -48,7 +50,8 @@ src/small_coder/
 ├── small_model.py   # ThinkingBudgetDetector, BoundToolOutputs, ExhaustedRetryRecovery
 ├── permissions.py   # Permissions rules & terminal [y/a/N] approval prompt
 ├── agent.py         # 4-tool Agent assembly + capability stack
-└── cli.py           # Rich streaming REPL & single-shot runner
+├── display.py       # Flicker-free streaming text & thinking spinner display
+└── cli.py           # REPL, slash commands (/usage, /settings, ...), single-shot runner
 ```
 
 ## Extending with Plugins
