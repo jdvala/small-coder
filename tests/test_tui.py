@@ -1,0 +1,181 @@
+"""Tests for the full-screen pi-inspired TUI helpers and interaction state."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.document import Document
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.keys import Keys
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+from pydantic_ai.usage import RunUsage
+from pydantic_ai.workspaces import WorkspaceRef
+from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
+
+from small_coder.settings import AppSettings, SandboxSettings
+from small_coder.tui import (
+    FullScreenTUI,
+    SessionStatusState,
+    SlashCommandCompleter,
+    TranscriptControl,
+    TranscriptStreamDisplay,
+    _approval_choice_for_key,
+    format_footer_line,
+    format_sandbox_label,
+)
+from small_coder.tui_transcript import TranscriptState
+
+
+def test_slash_completer_offers_commands_and_permission_choices() -> None:
+    completer = SlashCommandCompleter()
+    doc = Document("/perm")
+    completions = list(completer.get_completions(doc, CompleteEvent()))
+    assert [c.text for c in completions] == ["/permissions"]
+    assert completions[0].display_meta_text == "Switch permission mode for this session"
+
+    sub = list(completer.get_completions(Document("/permissions st"), CompleteEvent()))
+    assert [c.text for c in sub] == ["strict"]
+
+    sub_ro = list(completer.get_completions(Document("/permissions read"), CompleteEvent()))
+    assert [c.text for c in sub_ro] == ["read-only"]
+
+    assert list(completer.get_completions(Document("plain text"), CompleteEvent())) == []
+
+
+def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path, backend="local"),
+    )
+    assert format_sandbox_label(settings.sandbox, None) == f"local:{tmp_path.name}"
+    docker_settings = SandboxSettings(working_dir=tmp_path, backend="docker")
+    assert format_sandbox_label(docker_settings, None) == "docker:lazy"
+    ref = WorkspaceRef(provider="apple-container", id="pydantic-ai-abcdef1234567890")
+    assert format_sandbox_label(docker_settings, ref) == "apple-container:abcdef1234"
+
+    state = SessionStatusState(
+        settings=settings,
+        session_usage=RunUsage(input_tokens=120, output_tokens=30),
+        last_context_tokens=4096,
+    )
+    line = format_footer_line(state, width=120)
+    assert "ollama:qwen4" in line
+    assert "strict" in line
+    assert "ctx 12%" in line
+    assert "↑120 ↓30" in line
+
+    narrow = format_footer_line(state, width=24)
+    assert len(narrow) <= 24
+
+    busy = format_footer_line(state, width=120, busy=True, scrolled=True)
+    assert "● working" in busy
+    assert "↑ scrolled" in busy
+
+
+def test_approval_key_choices_and_person_only_guard() -> None:
+    once = _approval_choice_for_key("y", person_only=False)
+    assert once is not None and once.approved and once.scope == "once"
+    assert _approval_choice_for_key(Keys.Enter, person_only=False) == once
+    target = _approval_choice_for_key("s", person_only=False)
+    assert target is not None and target.scope == "target"
+    tool = _approval_choice_for_key("t", person_only=False)
+    assert tool is not None and tool.scope == "tool"
+    denied = _approval_choice_for_key("n", person_only=False)
+    assert denied is not None and not denied.approved
+    assert _approval_choice_for_key("s", person_only=True) is None
+    assert _approval_choice_for_key("t", person_only=True) is None
+    assert _approval_choice_for_key("n", person_only=True) is not None
+
+
+def test_transcript_control_follows_tail_and_supports_scrollback() -> None:
+    transcript = TranscriptState()
+    transcript.add_user("one")
+    transcript.add_assistant_delta("two\nthree\nfour\nfive")
+    control = TranscriptControl(transcript)
+
+    content = control.create_content(width=40, height=2)
+    assert content.line_count == 2
+    bottom = [content.get_line(i)[0][1] for i in range(content.line_count)]
+    assert "four" in "".join(bottom) or "five" in "".join(bottom)
+
+    control.scroll_up(2)
+    assert not control.follow
+    control.scroll_down(2)
+    assert control.follow
+    control.scroll_up(1)
+    control.scroll_to_bottom()
+    assert control.follow and control.scroll_offset == 0
+
+    transcript.toggle_tool_outputs()
+    control.invalidate()
+    assert control.create_content(width=40, height=5).line_count <= 5
+
+
+def test_transcript_stream_display_records_tools_and_diffs() -> None:
+    transcript = TranscriptState()
+    changes = 0
+
+    def changed() -> None:
+        nonlocal changes
+        changes += 1
+
+    display = TranscriptStreamDisplay(transcript, changed)
+    display.on_thinking("plan")
+    display.on_text("Working")
+    display.on_tool_call(ToolCallPart("edit_file", {"path": "app.py"}, tool_call_id="e1"))
+    display.on_file_edited(
+        FileEditedEvent(
+            tool_call_id="e1",
+            path="app.py",
+            root_dir="/tmp",
+            content_hash="abc",
+            diff="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new",
+            truncated=False,
+        )
+    )
+    display.on_tool_result(ToolReturnPart("edit_file", "Edited app.py.", tool_call_id="e1"))
+    display.on_tool_call(ToolCallPart("write_file", {"path": "b.py"}, tool_call_id="w1"))
+    display.on_file_written(
+        FileWrittenEvent(tool_call_id="w1", path="b.py", root_dir="/tmp", content_hash="def")
+    )
+    display.on_tool_result(ToolReturnPart("write_file", "Wrote b.py.", tool_call_id="w1"))
+
+    kinds = [entry.kind for entry in transcript.entries]
+    assert kinds.count("diff") == 1
+    assert "tool_result" in kinds
+    assert changes > 0
+    assert transcript.entries[1].text == "Working"
+
+
+def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    assert tui.app.full_screen is True
+
+    tui._handle_slash("/permissions strict")
+    assert tui.settings.permissions.mode == "read-only"
+    assert tui.settings.permissions.ask_every_tool is True
+    assert tui.status.settings is tui.settings
+    assert tui.agent is not None
+
+    tui._handle_slash("/permissions auto")
+    assert tui.settings.permissions.mode == "auto"
+    assert tui.settings.permissions.ask_every_tool is False
+
+    tui._handle_slash("/permissions nope")
+    assert any("Usage: /permissions" in entry.text for entry in tui.transcript.entries)
+
+    tui._handle_slash("/expand")
+    assert tui.transcript.show_tool_outputs is True
+    tui._handle_slash("/diffs")
+    assert any("No file diffs" in entry.text for entry in tui.transcript.entries)
+
+    tui._handle_slash("/clear")
+    assert len(tui.transcript.entries) == 2  # welcome notices
+
+    tui._handle_slash("/usage")
+    assert any("Session usage:" in entry.text for entry in tui.transcript.entries)
