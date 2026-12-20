@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableSet
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, MutableSet
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic_ai import Agent, RunContext
@@ -18,6 +18,7 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
+from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.adaptive_reasoning import AdaptiveReasoning
 from pydantic_ai_harness.compaction import (
     ClampOversizedMessages,
@@ -28,7 +29,7 @@ from pydantic_ai_harness.compaction import (
     TieredCompaction,
 )
 from pydantic_ai_harness.file_system import FileSystem
-from pydantic_ai_harness.permissions import RememberedApproval, approval_ask
+from pydantic_ai_harness.permissions import PermissionRule, RememberedApproval
 from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
 from pydantic_ai_harness.repo_context import RepoContext
 from pydantic_ai_harness.report_remaining_budget import ReportRemainingBudget
@@ -41,14 +42,22 @@ from pydantic_ai_harness.tool_budgets import ToolBudgets
 from pydantic_ai_harness.wrap_up_at_limits import WrapUpAtLimits
 
 from small_coder.model import build_model, build_model_settings
-from small_coder.permissions import Approver, build_permissions, make_terminal_approver
+from small_coder.permissions import (
+    AnyApprover,
+    PermissionSessionState,
+    RequireToolApproval,
+    build_permissions,
+    make_deferred_approval_handler,
+    make_terminal_approver,
+)
 from small_coder.plugins import (
     PluginError,
+    destroy_workspace_ref,
     load_entry_points,
     resolve_capability,
     resolve_workspace,
 )
-from small_coder.settings import AppSettings, HarnessSettings
+from small_coder.settings import AppSettings, HarnessSettings, SandboxSettings
 from small_coder.small_model import (
     SMALL_MODEL_INSTRUCTIONS,
     ExhaustedRetryRecovery,
@@ -85,6 +94,73 @@ class EnforceCoreTools(AbstractCapability[Any]):
         return tool_defs
 
 
+@dataclass
+class TrackWorkspaceRef(AbstractCapability[Any]):
+    """Report the run's active `WorkspaceRef` back to the host session."""
+
+    on_ref: Callable[[WorkspaceRef], None]
+    _last_ref: WorkspaceRef | None = field(default=None, init=False, repr=False)
+
+    def _record(self, ctx: RunContext[Any]) -> None:
+        if not ctx.workspace.attached:
+            return
+        ref = ctx.workspace.ref
+        if ref is not None and ref != self._last_ref:
+            self._last_ref = ref
+            self.on_ref(ref)
+
+    async def before_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        self._record(ctx)
+        return args
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        self._record(ctx)
+        return result
+
+    async def after_run(self, ctx: RunContext[Any], *, result: Any) -> Any:
+        self._record(ctx)
+        return result
+
+
+def build_workspace_ref_destroyer(
+    settings: AppSettings | SandboxSettings,
+    entry_points: Mapping[str, Any] | None = None,
+) -> Callable[[WorkspaceRef | None], Awaitable[bool]]:
+    """Build an async cleanup callback that destroys a workspace ref when supported."""
+    if isinstance(settings, AppSettings):
+        sandbox = settings.sandbox
+        ep = (
+            entry_points
+            if entry_points is not None
+            else load_entry_points(settings.plugins.entry_point_group)
+        )
+    else:
+        sandbox = settings
+        ep = entry_points if entry_points is not None else {}
+
+    workspace_cap = resolve_workspace(sandbox, ep)
+
+    async def destroy(ref: WorkspaceRef | None) -> bool:
+        return await destroy_workspace_ref(workspace_cap, ref)
+
+    return destroy
+
+
 def _build_compaction(settings: AppSettings) -> list[AbstractCapability[Any]]:
     harness = settings.harness
     window = settings.agent.context_window
@@ -117,15 +193,36 @@ def _build_compaction(settings: AppSettings) -> list[AbstractCapability[Any]]:
 def build_capabilities(
     settings: AppSettings,
     *,
-    approver: Approver | None = None,
+    approver: AnyApprover | None = None,
     remembered: MutableSet[RememberedApproval] | None = None,
+    permission_state: PermissionSessionState | None = None,
+    on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
 ) -> list[AbstractCapability[Any]]:
     """Build the ordered capability stack for the coding agent."""
     harness = settings.harness
     entry_points = load_entry_points(settings.plugins.entry_point_group)
+    state = permission_state if permission_state is not None else PermissionSessionState()
     permissions = build_permissions(settings.permissions)
     if remembered is not None:
         permissions.remembered = remembered
+    else:
+        permissions.remembered = state.remembered_targets
+
+    if settings.permissions.mode != "full":
+        permissions.rules = [
+            *permissions.rules,
+            PermissionRule(
+                "allow",
+                tools=lambda _ctx, td: td.name in state.allowed_tools,
+            ),
+        ]
+
+    preview_dir = settings.sandbox.working_dir if settings.sandbox.backend == "local" else None
+    deferred_handler = make_deferred_approval_handler(
+        approver or make_terminal_approver(),
+        state=state,
+        working_dir=preview_dir,
+    )
 
     capabilities: list[AbstractCapability[Any]] = [
         resolve_workspace(settings.sandbox, entry_points),
@@ -145,8 +242,15 @@ def build_capabilities(
             persist_cwd=harness.persist_cwd,
         ),
         permissions,
-        HandleDeferredToolCalls(approval_ask(approver or make_terminal_approver())),
+        RequireToolApproval(
+            settings=settings.permissions,
+            session_state=state,
+            remembered=permissions.remembered,
+        ),
+        HandleDeferredToolCalls(deferred_handler),
     ]
+    if on_workspace_ref is not None:
+        capabilities.append(TrackWorkspaceRef(on_ref=on_workspace_ref))
 
     if harness.repo_context:
         capabilities.append(RepoContext(walk_up="repo_root", tools=()))
@@ -207,8 +311,10 @@ def build_agent(
     settings: AppSettings | None = None,
     *,
     model: Model | str | None = None,
-    approver: Approver | None = None,
+    approver: AnyApprover | None = None,
     remembered: MutableSet[RememberedApproval] | None = None,
+    permission_state: PermissionSessionState | None = None,
+    on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
 ) -> Agent[Any, str]:
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
     resolved = settings or AppSettings()
@@ -221,5 +327,7 @@ def build_agent(
             resolved,
             approver=approver,
             remembered=remembered,
+            permission_state=permission_state,
+            on_workspace_ref=on_workspace_ref,
         ),
     )

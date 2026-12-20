@@ -11,8 +11,10 @@ from small_coder.settings import (
     AgentSettings,
     AppSettings,
     HarnessSettings,
+    PermissionsSettings,
     SandboxSettings,
     load_settings,
+    permission_mode_label,
 )
 
 
@@ -23,9 +25,26 @@ def test_default_settings_target_qwen4_and_four_tool_defaults() -> None:
     assert settings.agent.adaptive_reasoning is True
     assert settings.agent.routine_thinking is False
     assert settings.agent.tool_strict is False
-    assert settings.permissions.mode == "auto"
+    assert settings.permissions.mode == "read-only"
+    assert settings.permissions.ask_every_tool is True
+    assert permission_mode_label(settings.permissions) == "strict"
     assert settings.sandbox.backend == "local"
+    assert settings.sandbox.keep_sandbox is False
+    assert settings.sandbox.warm_sandbox is False
     assert settings.plugins.allow_extra_tools is False
+
+
+def test_permission_mode_label_variants() -> None:
+    assert (
+        permission_mode_label(PermissionsSettings(mode="read-only", ask_every_tool=True))
+        == "strict"
+    )
+    assert (
+        permission_mode_label(PermissionsSettings(mode="read-only", ask_every_tool=False))
+        == "read-only"
+    )
+    assert permission_mode_label(PermissionsSettings(mode="auto", ask_every_tool=False)) == "auto"
+    assert permission_mode_label(PermissionsSettings(mode="full", ask_every_tool=True)) == "full"
 
 
 def test_env_vars_override_nested_sections(monkeypatch: pytest.MonkeyPatch) -> None:
