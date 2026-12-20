@@ -100,9 +100,9 @@ _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _BANNER_TITLE = "small-coder"
 _BANNER_ROWS: tuple[tuple[str, str, str, str], ...] = (
-    (" ▎ ", "╭─╮", "", "  "),
-    (" ▎ ", "│", "❯", "│  "),
-    (" ▎ ", "╰─╯", "", "  "),
+    (" ▎ ", "╭─╮", "", "   "),
+    (" ▎ ", "│", "❯", "│   "),
+    (" ▎ ", "╰─╯", "", "   "),
 )
 _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
     ("header.muted", "minimal 4-tool coding harness"),
@@ -1239,7 +1239,7 @@ class FullScreenTUI:
         width = self._term_width()
         if width < 48:
             return self._header_meta_fragments(include_title=True)
-        left_width = 37
+        left_width = 39
         right_lines = self._banner_right_lines(width - left_width - 4)
         fragments: StyleAndTextTuples = []
         for index, ((bar, open_ch, prompt_ch, close_ch), right) in enumerate(

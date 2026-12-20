@@ -183,8 +183,11 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     header_fragments = tui._header_fragments()
     header_text = "".join(part[1] for part in header_fragments)
     assert "Working" not in header_text
-    assert "▎ ╭─╮  small-coder" in header_text
-    assert "▎ │❯│  minimal 4-tool coding harness" in header_text
+    assert "▎ ╭─╮   small-coder" in header_text
+    assert "▎ │❯│   minimal 4-tool coding harness" in header_text
+    banner_lines = header_text.splitlines()[:3]
+    pipe_cols = [line.index("│", 8) for line in banner_lines]
+    assert len(set(pipe_cols)) == 1
     assert any(part[0] == "class:header.banner.glow" for part in header_fragments)
     assert "/help" in header_text
     assert "/permissions" in header_text
