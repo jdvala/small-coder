@@ -1,4 +1,4 @@
-"""Flat, minimal pi-inspired palette and prompt-toolkit styles for the TUI."""
+"""Minimal warm-graphite palette and prompt-toolkit styles for the TUI."""
 
 from __future__ import annotations
 
@@ -11,41 +11,42 @@ from prompt_toolkit.styles import Style
 class TuiPalette:
     """Semantic colors shared by the full-screen TUI."""
 
-    text: str = "#d7dae0"
-    bright: str = "#ffffff"
-    muted: str = "#737a8c"
-    dim: str = "#4b5263"
-    accent: str = "#7aa2f7"
-    tool: str = "#e0af68"
-    ok: str = "#9ece6a"
-    error: str = "#f7768e"
-    info: str = "#7dcfff"
-    bar_bg: str = "#16181f"
-    bar_fg: str = "#a9b1d6"
-    selection_bg: str = "#2f3549"
+    text: str = "#d6d2c9"
+    bright: str = "#f4f0e6"
+    muted: str = "#9a958c"
+    dim: str = "#625f59"
+    accent: str = "#d9a566"
+    tool: str = "#cbb994"
+    ok: str = "#a7c080"
+    error: str = "#d87c7c"
+    info: str = "#89b0c4"
+    bar_bg: str = "#1b1b19"
+    bar_fg: str = "#d6d2c9"
+    selection_bg: str = "#33312d"
 
 
 DEFAULT_PALETTE = TuiPalette()
 
 
 def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
-    """Build the prompt-toolkit style map for the flat full-screen interface."""
+    """Build the prompt-toolkit style map for the minimal flat interface."""
     rules = {
         "": f"{palette.text}",
-        "header": f"bg:{palette.bar_bg} {palette.bar_fg}",
-        "header.dim": f"bg:{palette.bar_bg} {palette.muted}",
-        "footer": f"bg:{palette.bar_bg} {palette.bar_fg}",
-        "footer.dim": f"bg:{palette.bar_bg} {palette.muted}",
-        "footer.strong": f"bg:{palette.bar_bg} {palette.accent} bold",
-        "frame": f"bg:default {palette.accent}",
-        "frame.border": f"bg:default {palette.accent}",
-        "frame.label": f"bg:default {palette.accent} bold",
+        "header": f"bg:default {palette.bright} bold",
+        "header.dim": f"bg:default {palette.dim}",
+        "footer": f"bg:default {palette.muted}",
+        "footer.dim": f"bg:default {palette.dim}",
+        "footer.strong": f"bg:default {palette.accent} bold",
+        "frame": f"bg:default {palette.dim}",
+        "frame.border": f"bg:default {palette.dim}",
+        "frame.label": f"bg:default {palette.muted} bold",
         "editor": f"bg:default {palette.text}",
-        "editor.border": f"bg:default {palette.accent}",
-        "editor.title": f"bg:default {palette.accent} bold",
+        "editor.rule": f"bg:default {palette.dim}",
+        "editor.border": f"bg:default {palette.dim}",
+        "editor.title": f"bg:default {palette.muted} bold",
         "text-area": f"bg:default {palette.text}",
         "text-area.prompt": f"bg:default {palette.accent} bold",
-        "prompt": f"{palette.accent} bold",
+        "prompt": f"bg:default {palette.accent} bold",
         "transcript": f"bg:default {palette.text}",
         "transcript.user": f"bg:default {palette.accent} bold",
         "transcript.assistant": f"bg:default {palette.text}",
@@ -66,8 +67,8 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "approval.hint": f"bg:default {palette.muted}",
         "completion-menu": f"bg:{palette.bar_bg} {palette.bar_fg}",
         "completion-menu.completion": f"bg:{palette.bar_bg} {palette.bar_fg}",
-        "completion-menu.completion.current": (f"bg:{palette.selection_bg} {palette.bright} bold"),
+        "completion-menu.completion.current": f"bg:{palette.selection_bg} {palette.bright} bold",
         "completion-menu.meta.completion": f"bg:{palette.bar_bg} {palette.accent}",
-        "completion-menu.meta.completion.current": (f"bg:{palette.selection_bg} {palette.ok}"),
+        "completion-menu.meta.completion.current": f"bg:{palette.selection_bg} {palette.ok}",
     }
     return Style.from_dict(rules)
