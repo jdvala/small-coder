@@ -37,7 +37,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.menus import CompletionsMenu
-from prompt_toolkit.widgets import Frame, TextArea
+from prompt_toolkit.widgets import TextArea
 from pydantic_ai import Agent, CancellationToken, RunCancelled
 from pydantic_ai.exceptions import ModelAPIError, UsageLimitExceeded, UserError
 from pydantic_ai.messages import (
@@ -291,6 +291,7 @@ class SessionStatusState:
     session_usage: RunUsage = field(default_factory=RunUsage)
     active_workspace_ref: WorkspaceRef | None = None
     last_context_tokens: int = 0
+    last_turn_summary: str = ""
 
 
 def format_footer_line(
@@ -300,33 +301,49 @@ def format_footer_line(
     busy: bool = False,
     scrolled: bool = False,
 ) -> str:
-    """Build one width-aware footer line: cwd, model, permissions, sandbox, tokens/context."""
+    """Build the width-aware metadata footer line."""
     perm = permission_mode_label(state.settings.permissions)
     sandbox = format_sandbox_label(state.settings.sandbox, state.active_workspace_ref)
-    usage = state.session_usage
     window = max(1, state.settings.agent.context_window)
     ctx_pct = min(100, round((state.last_context_tokens / window) * 100))
     cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
     status = " · ● working" if busy else ""
     scroll = " · ↑ scrolled" if scrolled else ""
+    usage = state.session_usage
+    totals = f"↑{usage.input_tokens} ↓{usage.output_tokens}"
     full = (
         f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
-        f"ctx {ctx_pct}% · ↑{usage.input_tokens} ↓{usage.output_tokens}{status}{scroll}"
+        f"ctx {ctx_pct}% · {totals}{status}{scroll}"
     )
     if len(full) <= width:
         return full
     compact = (
         f" {cwd} · {state.settings.agent.model} · {perm} · "
-        f"ctx {ctx_pct}% · ↑{usage.input_tokens} ↓{usage.output_tokens}{status}{scroll}"
+        f"ctx {ctx_pct}% · {totals}{status}{scroll}"
     )
     if len(compact) <= width:
         return compact
     return compact[: max(1, width)]
 
 
+def format_footer_lines(
+    state: SessionStatusState,
+    *,
+    width: int,
+    busy: bool = False,
+    scrolled: bool = False,
+) -> tuple[str, str]:
+    """Build the two-line footer: session metadata plus last turn usage or hints."""
+    meta = format_footer_line(state, width=width, busy=busy, scrolled=scrolled)
+    usage_line = f" {state.last_turn_summary}" if state.last_turn_summary else f" {_SHORTCUTS_TEXT}"
+    if len(usage_line) > width:
+        usage_line = usage_line[: max(1, width)]
+    return meta, usage_line
+
+
 def format_status_bar_lines(state: SessionStatusState, *, width: int) -> tuple[str, str]:
     """Backward-compatible two-line status summary for tests and narrow terminals."""
-    return format_footer_line(state, width=width), _SHORTCUTS_TEXT[:width]
+    return format_footer_lines(state, width=width)
 
 
 def _approval_choice_for_key(key: str, *, person_only: bool) -> ApprovalOutcome | None:
@@ -660,7 +677,7 @@ class FullScreenTUI:
             accept_handler=self._on_accept,
             prompt="❯ ",
             wrap_lines=True,
-            height=Dimension(min=1, max=8),
+            height=Dimension.exact(3),
             style="class:editor",
         )
         self.approval_control = FormattedTextControl(
@@ -689,14 +706,12 @@ class FullScreenTUI:
             height=Dimension(weight=1),
             style="class:transcript",
         )
-        self.editor_frame = Frame(
-            self.editor,
-            title=self._editor_title,
-            style="class:editor",
-        )
+        self.editor_top_rule = Window(height=1, char="─", style="class:editor.rule")
+        self.editor_bottom_rule = Window(height=1, char="─", style="class:editor.rule")
+        self.editor_container = HSplit([self.editor_top_rule, self.editor, self.editor_bottom_rule])
         self.footer_window = Window(
             FormattedTextControl(self._footer_fragments),
-            height=1,
+            height=2,
             style="class:footer",
         )
         self.layout = Layout(
@@ -709,7 +724,7 @@ class FullScreenTUI:
                         filter=Condition(lambda: self._pending_approval is not None),
                     ),
                     FloatContainer(
-                        content=self.editor_frame,
+                        content=self.editor_container,
                         floats=[
                             Float(
                                 xcursor=True,
@@ -734,13 +749,6 @@ class FullScreenTUI:
             return []
         return _approval_fragments(self._pending_approval.info)
 
-    def _editor_title(self) -> str:
-        if self._deny_reason_mode:
-            return " Deny reason — Enter submit · Esc cancel "
-        perm = permission_mode_label(self.settings.permissions)
-        thinking = self.settings.agent.thinking
-        return f" {perm} · thinking {thinking} "
-
     def _term_width(self) -> int:
         try:
             return get_app().output.get_size().columns
@@ -749,19 +757,22 @@ class FullScreenTUI:
 
     def _header_fragments(self) -> StyleAndTextTuples:
         return [
-            _text_fragment("header", " small-coder "),
-            _text_fragment("header.dim", f" v{__version__}  ·  {_SHORTCUTS_TEXT} "),
+            _text_fragment("header", "small-coder"),
+            _text_fragment("header.dim", f"  v{__version__}"),
         ]
 
     def _footer_fragments(self) -> StyleAndTextTuples:
         width = max(20, self._term_width())
-        line = format_footer_line(
+        meta, usage = format_footer_lines(
             self.status,
             width=width,
             busy=self._busy,
             scrolled=not self.transcript_control.follow,
         )
-        return [_text_fragment("footer", line)]
+        return [
+            _text_fragment("footer", meta),
+            _text_fragment("footer.dim", "\n" + usage),
+        ]
 
     def _build_app(self) -> Application[str]:
         return Application(
@@ -860,6 +871,7 @@ class FullScreenTUI:
                 return
             self._deny_reason_mode = True
             self.editor.buffer.reset()
+            self.transcript.add_notice("Deny reason — Enter submit · Esc cancel.", tone="dim")
             self._refresh()
             self.app.layout.focus(self.editor.buffer)
 
@@ -949,8 +961,8 @@ class FullScreenTUI:
             self.status.session_usage.incr(result.usage)
             usage = result.usage
             self.status.last_context_tokens = usage.input_tokens
+            self.status.last_turn_summary = format_usage_summary(usage, elapsed)
             self.history = list(result.all_messages())
-            self.transcript.add_meta(format_usage_summary(usage, elapsed))
         finally:
             self._finish_turn()
 
