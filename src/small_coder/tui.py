@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import shutil
 import sys
@@ -126,6 +127,24 @@ _SUBCOMMAND_CHOICES: dict[str, tuple[str, ...]] = {
     "/permissions": ("strict", "read-only", "auto", "full"),
 }
 
+_FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@]*)$")
+_IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        "dist",
+        "build",
+    }
+)
+_MAX_PROJECT_FILES = 2000
+_MAX_FILE_SUGGESTIONS = 50
+
 _PERMISSION_MODES: dict[str, tuple[str, bool]] = {
     "strict": ("read-only", True),
     "read-only": ("read-only", False),
@@ -169,6 +188,83 @@ class SlashCommandCompleter(Completer):
         for choice in _SUBCOMMAND_CHOICES.get(head.lower(), ()):
             if choice.startswith(sub_prefix.lower()):
                 yield Completion(choice, start_position=-len(sub_prefix), display=choice)
+
+
+def _fuzzy_match(query: str, candidate: str) -> bool:
+    if not query or query in candidate:
+        return True
+    remaining = iter(candidate)
+    return all(char in remaining for char in query)
+
+
+def list_project_files(root: Path, *, limit: int = _MAX_PROJECT_FILES) -> list[str]:
+    """List project-relative files while skipping heavy hidden/cache directories."""
+    resolved = root.resolve()
+    if not resolved.exists():
+        return []
+    files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(resolved):
+        dirnames[:] = sorted(
+            name for name in dirnames if name not in _IGNORED_DIRS and not name.startswith(".")
+        )
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            files.append((Path(dirpath) / name).relative_to(resolved).as_posix())
+            if len(files) >= limit:
+                return files
+    return files
+
+
+class FileReferenceCompleter(Completer):
+    """Fuzzy `@path` file reference completer inserted as plain paths."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._cache_root: Path | None = None
+        self._files: list[str] = []
+
+    def _files_for_root(self) -> list[str]:
+        resolved = self._root.resolve()
+        if resolved != self._cache_root:
+            self._cache_root = resolved
+            self._files = list_project_files(resolved)
+        return self._files
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        _ = complete_event
+        before = document.text_before_cursor
+        match = _FILE_REF_RE.search(before)
+        if match is None:
+            return
+        query = match.group(1).lower()
+        ranked: list[tuple[int, int, str]] = []
+        for path in self._files_for_root():
+            lower = path.lower()
+            if not _fuzzy_match(query, lower):
+                continue
+            rank = 0 if lower.startswith(query) else (1 if query in lower else 2)
+            ranked.append((rank, len(path), path))
+        ranked.sort()
+        start = -(len(match.group(1)) + 1)
+        for _, _, path in ranked[:_MAX_FILE_SUGGESTIONS]:
+            yield Completion(path, start_position=start, display=path, display_meta="file")
+
+
+class PromptCompleter(Completer):
+    """Combine slash command and `@file` reference completions."""
+
+    def __init__(self, working_dir: Path) -> None:
+        self._slash = SlashCommandCompleter()
+        self._files = FileReferenceCompleter(working_dir)
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        yield from self._slash.get_completions(document, complete_event)
+        yield from self._files.get_completions(document, complete_event)
 
 
 def format_sandbox_label(settings: SandboxSettings, ref: WorkspaceRef | None) -> str:
@@ -558,7 +654,7 @@ class FullScreenTUI:
     def _build_widgets(self) -> None:
         self.editor = TextArea(
             multiline=True,
-            completer=SlashCommandCompleter(),
+            completer=PromptCompleter(self.settings.sandbox.working_dir),
             complete_while_typing=True,
             history=self._history,
             accept_handler=self._on_accept,

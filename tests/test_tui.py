@@ -17,7 +17,9 @@ from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
 
 from small_coder.settings import AppSettings, SandboxSettings
 from small_coder.tui import (
+    FileReferenceCompleter,
     FullScreenTUI,
+    PromptCompleter,
     SessionStatusState,
     SlashCommandCompleter,
     TranscriptControl,
@@ -25,6 +27,7 @@ from small_coder.tui import (
     _approval_choice_for_key,
     format_footer_line,
     format_sandbox_label,
+    list_project_files,
 )
 from small_coder.tui_transcript import TranscriptState
 
@@ -204,3 +207,33 @@ async def test_unexpected_turn_error_is_shown_in_transcript_not_crash(tmp_path: 
     assert any(
         "Unexpected error: ValueError: boom" in entry.text for entry in tui.transcript.entries
     )
+
+
+def test_at_file_completion_finds_fuzzy_matches_and_skips_ignored(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (tmp_path / "src" / "main.py").write_text("\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("\n", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "pkg.js").write_text("\n", encoding="utf-8")
+
+    files = list_project_files(tmp_path)
+    assert "src/app.py" in files
+    assert "src/main.py" in files
+    assert all(not path.startswith((".git/", "node_modules/")) for path in files)
+
+    completer = FileReferenceCompleter(tmp_path)
+    completions = list(completer.get_completions(Document("@app"), CompleteEvent()))
+    assert [c.text for c in completions][0] == "src/app.py"
+    assert all(c.start_position == -4 for c in completions)
+    assert completions[0].display_meta_text == "file"
+
+    after_space = list(completer.get_completions(Document("look at @ma"), CompleteEvent()))
+    assert "src/main.py" in [c.text for c in after_space]
+
+    assert list(completer.get_completions(Document("no reference"), CompleteEvent())) == []
+
+    prompt_completer = PromptCompleter(tmp_path)
+    slash = list(prompt_completer.get_completions(Document("/set"), CompleteEvent()))
+    assert [c.text for c in slash] == ["/settings"]
