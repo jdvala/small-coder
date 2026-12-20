@@ -1,0 +1,47 @@
+[project]
+name = "small-coder"
+version = "0.1.0"
+description = "Minimal 4-tool coding harness tuned for 20B-30B models on pydantic-ai and pydantic-ai-harness."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic-ai-slim[openai]>=2.83.0",
+    "pydantic-ai-harness[repair-tool-arguments]>=0.83.0",
+    "pydantic-settings>=2.12.0",
+    "pydantic-ai-apple-container>=0.1.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+anthropic = ["pydantic-ai-slim[anthropic]>=2.83.0"]
+google = ["pydantic-ai-slim[google]>=2.83.0"]
+boxlite = ["pydantic-ai-harness[boxlite]>=0.83.0"]
+smol = ["pydantic-ai-harness[smol]>=0.83.0"]
+skills = ["pydantic-ai-harness[skills]>=0.83.0"]
+mcp = ["pydantic-ai-slim[mcp]>=2.83.0"]
+logfire = ["pydantic-ai-slim[logfire]>=2.83.0"]
+
+[project.scripts]
+small-coder = "small_coder.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "anyio>=4.7.0",
+    "pytest>=9.0.0",
+    "ruff>=0.11.0",
+    "ty>=0.0.1a0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
