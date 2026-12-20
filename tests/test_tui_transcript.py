@@ -34,7 +34,7 @@ def test_streaming_assistant_and_thinking_append_to_same_entry() -> None:
     collapsed = _plain(transcript.render_lines())
     assert "❯ Hello" in collapsed
     assert "Hi there" in collapsed
-    assert "thinking (9 chars)" in collapsed
+    assert "Thinking (9 chars)" in collapsed
     assert "plan more" not in collapsed
 
     transcript.show_thinking = True
@@ -222,3 +222,13 @@ def test_user_thinking_tool_and_assistant_render_with_distinct_lanes() -> None:
     assert "class:transcript.tool.rail" in styles
     assert "class:transcript.tool.body" in styles
     assert "class:transcript.assistant" in styles
+
+
+def test_start_thinking_renders_immediately_below_user_prompt() -> None:
+    transcript = TranscriptState()
+    transcript.add_user("Hi")
+    transcript.start_thinking()
+    rendered = _plain(transcript.render_lines())
+    assert rendered == " ▎ ❯ Hi \n  ▸ ✦ Thinking..."
+    transcript.add_thinking_delta("plan")
+    assert "  ▸ ✦ Thinking (4 chars)" in _plain(transcript.render_lines())
