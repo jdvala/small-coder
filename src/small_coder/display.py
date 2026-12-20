@@ -187,7 +187,7 @@ def render_unified_diff(diff_text: str, console: Console, *, max_lines: int = 40
     if not diff_text.strip():
         return
     for line in _diff_renderables(diff_text, max_lines=max_lines):
-        console.print(line)
+        console.print(line, highlight=False)
 
 
 def render_approval_card(request: ApprovalPromptInfo, console: Console) -> None:
@@ -234,10 +234,10 @@ def render_expanded_output(record: ToolOutputRecord, console: Console) -> None:
 def render_diffs_summary(diffs: Sequence[DiffRecord], console: Console) -> None:
     """Render all recorded diffs from the current session."""
     if not diffs:
-        console.print("[dim]No file diffs recorded in this session yet.[/dim]")
+        console.print("[dim]No file diffs recorded in this session yet.[/dim]", highlight=False)
         return
     for record in diffs:
-        console.print(f"\n[bold cyan]{escape(record.path)}[/bold cyan]")
+        console.print(f"\n[bold cyan]{escape(record.path)}[/bold cyan]", highlight=False)
         render_unified_diff(record.diff, console, max_lines=60)
 
 
@@ -275,7 +275,7 @@ class StreamDisplay:
         if not self.console.is_terminal:
             if not self._announced_plain_thinking:
                 self._announced_plain_thinking = True
-                self.console.print("[dim]...thinking[/dim]")
+                self.console.print("[dim]...thinking[/dim]", highlight=False)
             return
 
         self._thinking_tail = (self._thinking_tail + delta)[-80:]
@@ -304,7 +304,9 @@ class StreamDisplay:
             self._thinking_live.stop()
             self._thinking_live = None
         if announce and self.console.is_terminal and self._thinking_chars > 0:
-            self.console.print(f"[dim]• Thought ({self._thinking_chars} chars)[/dim]")
+            self.console.print(
+                f"[dim]• Thought ({self._thinking_chars} chars)[/dim]", highlight=False
+            )
         self._thinking_chars = 0
         self._thinking_tail = ""
         self._announced_plain_thinking = False
@@ -330,7 +332,7 @@ class StreamDisplay:
     def on_rejected(self) -> None:
         self._stop_thinking(announce=False)
         self._ensure_newline()
-        self.console.print("[yellow]↻ Guard triggered — retrying...[/yellow]")
+        self.console.print("[yellow]↻ Guard triggered — retrying...[/yellow]", highlight=False)
 
     def on_tool_call(self, part: ToolCallPart) -> None:
         self._stop_thinking(announce=True)
@@ -343,10 +345,13 @@ class StreamDisplay:
         args_text = escape(summary)
         if self.console.is_terminal:
             self.console.print(
-                f"[bold yellow]▶ {part.tool_name}[/bold yellow] [dim]{args_text}[/dim]"
+                f"[bold yellow]▶ {part.tool_name}[/bold yellow] [dim]{args_text}[/dim]",
+                highlight=False,
             )
         else:
-            self.console.print(f"[yellow]> {part.tool_name}[/yellow] [dim]{args_text}[/dim]")
+            self.console.print(
+                f"[yellow]> {part.tool_name}[/yellow] [dim]{args_text}[/dim]", highlight=False
+            )
 
     def on_file_change_requested(self, event: FileChangeRequestedEvent) -> None:
         if event.operation == "write" and event.diff and event.tool_call_id:
@@ -405,7 +410,9 @@ class StreamDisplay:
         ok = event.exit_code in (None, 0)
         mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
         hint = " (Ctrl+O to expand)" if content else ""
-        self.console.print(f"  {mark} [dim]exit {code_label} · {lines} lines{hint}[/dim]")
+        self.console.print(
+            f"  {mark} [dim]exit {code_label} · {lines} lines{hint}[/dim]", highlight=False
+        )
 
     def on_tool_result(self, part: ToolReturnPart) -> None:
         self._stop_thinking(announce=True)
@@ -438,22 +445,29 @@ class StreamDisplay:
         if part.outcome != "success":
             mark = "[red]✗[/red]" if self.console.is_terminal else f"[red]{part.outcome}[/red]"
             hint = " (Ctrl+O to expand)" if lines > 1 else ""
-            self.console.print(f"  {mark} [dim]{part.tool_name} ({part.outcome}){hint}[/dim]")
+            self.console.print(
+                f"  {mark} [dim]{part.tool_name} ({part.outcome}){hint}[/dim]", highlight=False
+            )
             return
 
         if exit_code is not None:
             mark = "[green]✓[/green]" if exit_code == 0 else "[red]✗[/red]"
             hint = " (Ctrl+O to expand)" if text else ""
-            self.console.print(f"  {mark} [dim]exit {exit_code} · {lines} lines{hint}[/dim]")
+            self.console.print(
+                f"  {mark} [dim]exit {exit_code} · {lines} lines{hint}[/dim]", highlight=False
+            )
             return
 
         if part.tool_name == "read_file" and lines > 0:
             mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
-            self.console.print(f"  {mark} [dim]read_file · {lines} lines (Ctrl+O to expand)[/dim]")
+            self.console.print(
+                f"  {mark} [dim]read_file · {lines} lines (Ctrl+O to expand)[/dim]",
+                highlight=False,
+            )
             return
 
         mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
-        self.console.print(f"  {mark} [dim]{part.tool_name}[/dim]")
+        self.console.print(f"  {mark} [dim]{part.tool_name}[/dim]", highlight=False)
 
     def finish(self) -> None:
         self._stop_thinking(announce=True)
