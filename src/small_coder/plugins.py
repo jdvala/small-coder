@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
+import platform
 import sys
 import warnings
 from collections.abc import Mapping
@@ -125,6 +127,57 @@ def resolve_capability(
 
 
 @dataclass
+class ReadOnlyWorkspaceCapability(AbstractCapability[Any]):
+    """Wrap any workspace capability so its resolved workspace is read-only."""
+
+    inner: AbstractCapability[Any]
+
+    def get_workspace(
+        self,
+        ctx: RunContext[Any],
+        *,
+        ref: WorkspaceRef | None,
+    ) -> WorkspaceBackend | Workspace | None:
+        resolved = self.inner.get_workspace(ctx, ref=ref)
+        if resolved is None:
+            return None
+        ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
+        return ReadOnlyWorkspace(ws)
+
+    async def destroy(self, ref: WorkspaceRef) -> None:
+        await destroy_workspace_ref(self.inner, ref)
+
+
+@dataclass
+class SyncProjectCapability(AbstractCapability[Any]):
+    """Copy project files into an unmounted sandbox once per workspace ref."""
+
+    host_dir: Path
+    allow_internet_access: bool = False
+    _synced_refs: set[str] = field(default_factory=set, init=False, repr=False)
+
+    async def before_run(self, ctx: RunContext[Any]) -> None:
+        ws = ctx.workspace
+        if ws is None or ws.read_only:
+            return
+        await ws.working_dir()
+        ref = ws.ref
+        key = f"{ref.provider}:{ref.id}" if ref is not None else "default"
+        if key in self._synced_refs:
+            return
+        skip_venv = platform.system() == "Darwin"
+        await sync_workspace_files(ws, self.host_dir, skip_venv=skip_venv)
+        if (
+            skip_venv
+            and self.allow_internet_access
+            and (self.host_dir / "pyproject.toml").is_file()
+        ):
+            with contextlib.suppress(Exception):
+                await ws.run("command -v uv >/dev/null 2>&1 && uv sync || true", shell=True)
+        self._synced_refs.add(key)
+
+
+@dataclass
 class CustomWorkspaceCapability(AbstractCapability[Any]):
     """Wrap a user-supplied `WorkspaceBackend` class or instance as a capability."""
 
@@ -218,8 +271,13 @@ def resolve_workspace(
         docker_args = list(extra.pop("docker_args", ()))
         if settings.mount_project:
             host_dir = Path(settings.working_dir).resolve()
-            docker_args = ["--volume", f"{host_dir}:{settings.container_working_dir}", *docker_args]
-        return _instantiate(
+            mode = ":ro" if settings.read_only else ""
+            docker_args = [
+                "--volume",
+                f"{host_dir}:{settings.container_working_dir}{mode}",
+                *docker_args,
+            ]
+        cap = _instantiate(
             DockerContainer,
             "docker",
             image=settings.image,
@@ -229,6 +287,7 @@ def resolve_workspace(
             authority=settings.authority,
             **extra,
         )
+        return ReadOnlyWorkspaceCapability(cap) if settings.read_only else cap
 
     if backend == "boxlite":
         try:
@@ -237,7 +296,20 @@ def resolve_workspace(
             raise PluginError(
                 "BoxLiteSandbox requires extra 'boxlite': run `uv add 'small-coder[boxlite]'`."
             ) from exc
-        return _instantiate(
+        extra = dict(settings.extra)
+        box_options = dict(extra.pop("box_options", {}) or {})
+        if settings.mount_project:
+            host_dir = Path(settings.working_dir).resolve()
+            volumes = list(box_options.get("volumes", ()))
+            volumes.append(
+                (
+                    str(host_dir),
+                    settings.container_working_dir,
+                    "ro" if settings.read_only else "rw",
+                )
+            )
+            box_options["volumes"] = volumes
+        cap = _instantiate(
             BoxLiteSandbox,
             "boxlite",
             image=settings.image,
@@ -246,9 +318,11 @@ def resolve_workspace(
             allowed_hosts=settings.allowed_hosts or None,
             cpus=settings.cpus,
             memory_mb=parse_memory_mb(settings.memory),
+            box_options=box_options or None,
             authority=settings.authority,
-            **settings.extra,
+            **extra,
         )
+        return ReadOnlyWorkspaceCapability(cap) if settings.read_only else cap
 
     if backend == "smol":
         try:
@@ -257,7 +331,7 @@ def resolve_workspace(
             raise PluginError(
                 "SmolSandbox requires extra 'smol': run `uv add 'small-coder[smol]'`."
             ) from exc
-        return _instantiate(
+        cap = _instantiate(
             SmolSandbox,
             "smol",
             image=settings.image,
@@ -268,6 +342,7 @@ def resolve_workspace(
             authority=settings.authority,
             **settings.extra,
         )
+        return ReadOnlyWorkspaceCapability(cap) if settings.read_only else cap
 
     target = _lookup_target(backend, entry_points or {})
     if isinstance(target, AbstractCapability):
@@ -288,7 +363,32 @@ def resolve_workspace(
     )
 
 
-async def warm_workspace(capability: AbstractCapability[Any]) -> WorkspaceRef | None:
+async def sync_workspace_files(
+    workspace: Workspace,
+    host_dir: Path,
+    *,
+    skip_venv: bool = False,
+) -> int:
+    """Copy project files from `host_dir` into an unmounted sandbox `workspace`."""
+    root = host_dir.resolve()
+    copied = 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root)
+        if skip_venv and ".venv" in rel.parts:
+            continue
+        await workspace.write_bytes(rel.as_posix(), path.read_bytes())
+        copied += 1
+    return copied
+
+
+async def warm_workspace(
+    capability: AbstractCapability[Any],
+    *,
+    host_dir: Path | None = None,
+    sync_project: bool = False,
+) -> WorkspaceRef | None:
     """Initialize a workspace capability via `working_dir()` and return its `WorkspaceRef`."""
     ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
     resolved = capability.get_workspace(ctx, ref=None)
@@ -296,6 +396,8 @@ async def warm_workspace(capability: AbstractCapability[Any]) -> WorkspaceRef | 
         return None
     ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
     await ws.working_dir()
+    if sync_project and host_dir is not None and not ws.read_only:
+        await sync_workspace_files(ws, host_dir)
     return ws.ref
 
 
