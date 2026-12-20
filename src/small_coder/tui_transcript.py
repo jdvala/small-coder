@@ -82,9 +82,19 @@ def _render_user(entry: TranscriptEntry) -> list[StyledLine]:
     rendered: list[StyledLine] = []
     for index, line in enumerate(_split_text_lines(entry.text)):
         if index == 0:
-            rendered.append([_frag("transcript.user", "❯ "), _frag("transcript.user", line)])
+            rendered.append(
+                [
+                    _frag("transcript.user", " ▎ ❯ "),
+                    _frag("transcript.user.text", f"{line} "),
+                ]
+            )
         else:
-            rendered.append([_frag("transcript.dim", "  "), _frag("transcript.assistant", line)])
+            rendered.append(
+                [
+                    _frag("transcript.user", " ▎   "),
+                    _frag("transcript.user.text", f"{line} "),
+                ]
+            )
     return rendered
 
 
@@ -181,24 +191,31 @@ def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[Sty
     if chars == 0:
         return []
     marker = "▾" if show_thinking else "▸"
-    header = f"{marker} ✦ thinking ({chars} chars)"
+    header = f"  {marker} ✦ thinking ({chars} chars)"
     if not show_thinking:
-        return [[_frag("transcript.faint", header)]]
-    lines: list[StyledLine] = [[_frag("transcript.faint", header)]]
+        return [[_frag("transcript.thinking.header", header)]]
+    lines: list[StyledLine] = [[_frag("transcript.thinking.header", header)]]
     for line in _split_text_lines(entry.text):
-        lines.append([_frag("transcript.dim", "  "), _frag("transcript.thinking", line)])
+        lines.append(
+            [_frag("transcript.thinking.header", "  ┆ "), _frag("transcript.thinking", line)]
+        )
     return lines
 
 
 def _render_tool_call(entry: TranscriptEntry) -> list[StyledLine]:
-    line: StyledLine = [
-        _frag("transcript.dim", "  "),
-        _frag("transcript.tool", "▶ "),
-        _frag("transcript.tool", entry.tool_name),
+    name = entry.tool_name or "tool"
+    detail = entry.text or name
+    return [
+        [
+            _frag("transcript.dim", "  "),
+            _frag("transcript.tool", "▶ "),
+            _frag("transcript.tool", f"Ran {name}"),
+        ],
+        [
+            _frag("transcript.tool.rail", "  └─ "),
+            _frag("transcript.tool.rail", f"{detail} · running"),
+        ],
     ]
-    if entry.text:
-        line.append(_frag("transcript.dim", f" {entry.text}"))
-    return [line]
 
 
 def _tool_result_summary(entry: TranscriptEntry) -> str:
@@ -210,29 +227,46 @@ def _tool_result_summary(entry: TranscriptEntry) -> str:
     return ""
 
 
+def _tool_result_detail(entry: TranscriptEntry) -> str:
+    title = entry.title or entry.tool_name
+    if entry.tool_name and title.startswith(f"{entry.tool_name} "):
+        return title[len(entry.tool_name) + 1 :]
+    if entry.text:
+        return entry.text
+    return title
+
+
 def _render_tool_result(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
     mark = "✓" if entry.ok else "✗"
     mark_style = "transcript.ok" if entry.ok else "transcript.error"
-    title = entry.title or entry.tool_name
+    name = entry.tool_name or entry.title or "tool"
+    name_style = "transcript.tool" if entry.ok else "transcript.error"
+    detail = _tool_result_detail(entry)
     summary = _tool_result_summary(entry)
-    hint = ""
-    if entry.body and not expanded:
-        hint = " (click to expand)"
-    summary_text = f" · {summary}{hint}" if summary else hint
+    hint = " (click to expand)" if entry.body and not expanded else ""
+    parts = [part for part in (detail, summary) if part]
+    second_line = " · ".join(parts) + hint
+    if not second_line:
+        second_line = "done" if entry.ok else "failed"
 
     lines: list[StyledLine] = [
         [
             _frag("transcript.dim", "  "),
             _frag(mark_style, mark),
             _frag("transcript.dim", " "),
-            _frag("transcript.error" if not entry.ok else "transcript.dim", title),
-            _frag("transcript.dim", summary_text),
-        ]
+            _frag(name_style, f"Ran {name}"),
+        ],
+        [
+            _frag("transcript.tool.rail", "  └─ "),
+            _frag("transcript.tool.rail", second_line),
+        ],
     ]
     if not expanded or not entry.body:
         return lines
     for body_line in _body_lines(entry.body.rstrip("\n"), _MAX_EXPANDED_LINES):
-        lines.append([_frag("transcript.dim", "    "), _frag("transcript.assistant", body_line)])
+        lines.append(
+            [_frag("transcript.tool.rail", "    │ "), _frag("transcript.tool.body", body_line)]
+        )
     return lines
 
 
@@ -275,7 +309,7 @@ def _render_diff(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
         return lines
     for diff_line in _body_lines(entry.body.rstrip("\n"), _MAX_EXPANDED_DIFF_LINES):
         lines.append(
-            [_frag("transcript.dim", "    "), _frag(_diff_line_style(diff_line), diff_line)]
+            [_frag("transcript.tool.rail", "  │ "), _frag(_diff_line_style(diff_line), diff_line)]
         )
     return lines
 
@@ -347,6 +381,19 @@ class TranscriptState:
         self.entries.append(entry)
         return entry
 
+    def _find_pending_tool_call(self, call_id: str, tool_name: str) -> TranscriptEntry | None:
+        if call_id:
+            for entry in reversed(self.entries):
+                if entry.kind == "tool_call" and entry.call_id == call_id:
+                    return entry
+            return None
+        for entry in reversed(self.entries):
+            if entry.kind == "user":
+                break
+            if entry.kind == "tool_call" and (not tool_name or entry.tool_name == tool_name):
+                return entry
+        return None
+
     def add_tool_result(
         self,
         title: str,
@@ -359,6 +406,17 @@ class TranscriptState:
         call_id: str = "",
     ) -> TranscriptEntry:
         self.seal_streaming()
+        pending = self._find_pending_tool_call(call_id, tool_name)
+        if pending is not None:
+            pending.kind = "tool_result"
+            pending.title = title
+            pending.body = body
+            if tool_name:
+                pending.tool_name = tool_name
+            pending.exit_code = exit_code
+            pending.line_count = line_count
+            pending.ok = ok
+            return pending
         entry = TranscriptEntry(
             kind="tool_result",
             title=title,
@@ -454,14 +512,24 @@ class TranscriptState:
 
     def render_lines_with_sources(self) -> list[tuple[int | None, StyledLine]]:
         rows: list[tuple[int | None, StyledLine]] = []
+        compact_kinds = ("tool_call", "tool_result", "diff")
+        prev_entry: TranscriptEntry | None = None
         for index, entry in enumerate(self.entries):
             entry_lines = self.render_entry(entry)
             if not entry_lines:
                 continue
-            if rows:
+            compact_pair = (
+                prev_entry is not None
+                and prev_entry.kind in compact_kinds
+                and entry.kind in compact_kinds
+                and len(entry_lines) <= 2
+                and not self._is_expanded(prev_entry)
+            )
+            if rows and not compact_pair:
                 rows.append((None, []))
             for entry_line in entry_lines:
                 rows.append((index, entry_line))
+            prev_entry = entry
         return rows
 
     def render_lines(self) -> list[StyledLine]:
