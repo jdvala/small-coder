@@ -23,7 +23,8 @@ compaction_strategy = "clear"  # clear | sliding_window | summarize
 require_verification = true
 
 [permissions]
-mode = "auto"
+mode = "read-only"  # read-only | auto | full
+ask_every_tool = true  # prompt for every tool call (strict mode when combined with read-only)
 allow = []
 ask = []
 deny = []
@@ -34,6 +35,8 @@ backend = "local"  # local | apple-container | docker | boxlite | smol | module:
 image = "python:3.12-slim"
 allow_internet_access = false
 mount_project = true
+warm_sandbox = false  # start the sandbox eagerly before the first tool call
+keep_sandbox = false  # keep non-local sandbox containers after exit
 cpus = 2
 memory = "1G"
 
