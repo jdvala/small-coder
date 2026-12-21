@@ -6,13 +6,19 @@ import asyncio
 import os
 import posixpath
 import shlex
-from collections.abc import Mapping
+import time
+from collections.abc import AsyncIterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic_ai import Agent, RunContext, UsageLimits
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import (
+    AgentStreamEvent,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.workspaces import (
     CommandResult,
@@ -124,6 +130,31 @@ def _strip_workspace_capability(
     return [cap for cap in caps if not cap._supplies_workspace]
 
 
+def _make_log_handler(logs_dir: Path | None) -> Any:
+    """Create a streaming event handler that writes live tool activity to `small_coder.log`."""
+    if logs_dir is None:
+        return None
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs_dir / "small_coder.log"
+    started = time.monotonic()
+
+    async def _on_events(ctx: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
+        del ctx
+        with log_path.open("a", encoding="utf-8") as fh:
+            async for event in events:
+                elapsed = time.monotonic() - started
+                if isinstance(event, FunctionToolCallEvent):
+                    args_preview = str(event.part.args)[:160]
+                    fh.write(f"[{elapsed:6.1f}s] CALL {event.part.tool_name} {args_preview}\n")
+                    fh.flush()
+                elif isinstance(event, FunctionToolResultEvent):
+                    content_preview = str(getattr(event.part, "content", ""))[:160]
+                    fh.write(f"[{elapsed:6.1f}s] DONE {event.part.tool_name}: {content_preview}\n")
+                    fh.flush()
+
+    return _on_events
+
+
 class SmallCoderHarborAgent(_HarborBaseAgent):
     """Harbor `BaseAgent` adapter that runs `small-coder` against a task container."""
 
@@ -132,7 +163,7 @@ class SmallCoderHarborAgent(_HarborBaseAgent):
         logs_dir: Path | None = None,
         model_name: str | None = None,
         config_path: str | Path | None = None,
-        timeout_s: float = 300.0,
+        timeout_s: float | None = None,
         model: Model | str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -209,10 +240,15 @@ class SmallCoderHarborAgent(_HarborBaseAgent):
             request_limit=settings.harness.request_limit,
             tool_calls_limit=settings.harness.tool_calls_limit,
         )
-        result = await asyncio.wait_for(
-            agent.run(instruction, usage_limits=limits),
-            timeout=self.timeout_s,
+        run_coro = agent.run(
+            instruction,
+            usage_limits=limits,
+            event_stream_handler=_make_log_handler(self.logs_dir),
         )
+        if self.timeout_s is not None:
+            result = await asyncio.wait_for(run_coro, timeout=self.timeout_s)
+        else:
+            result = await run_coro
         if context is not None:
             usage = result.usage
             if hasattr(context, "n_input_tokens"):
