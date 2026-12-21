@@ -441,3 +441,25 @@ async def test_immediate_syntax_check_flags_broken_python_and_silent_on_valid(
     ]
     assert any("ok.py" in text and "syntax check failed" not in text for text in returns)
     assert any("SyntaxError in bad.py" in text for text in returns)
+
+
+def test_repo_symbol_map_summarizes_symbols_and_skips_ignored(tmp_path: Path) -> None:
+    from small_coder.small_model import RepoSymbolMap, build_repo_symbol_map
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text(
+        "class Engine:\n    def run(self):\n        pass\n\ndef helper():\n    return 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "ignored.py").write_text("def secret(): pass\n", encoding="utf-8")
+
+    outline = build_repo_symbol_map(tmp_path)
+    assert "src/app.py: L1 class Engine(run), L5 helper()" in outline
+    assert "ignored.py" not in outline
+
+    cap = RepoSymbolMap(root=tmp_path)
+    fn = cap.get_instructions()
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    text = fn(ctx)
+    assert text is not None and "Repository symbol map" in text

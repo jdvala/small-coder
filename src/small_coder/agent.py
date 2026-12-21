@@ -69,6 +69,7 @@ from small_coder.small_model import (
     EditFileRecovery,
     ExhaustedRetryRecovery,
     ImmediateSyntaxCheck,
+    RepoSymbolMap,
     SetToolStrict,
     ThinkingBudgetState,
     build_adaptive_reasoning,
@@ -420,6 +421,7 @@ def build_capabilities(
 
     if harness.repo_context:
         capabilities.append(RepoContext(walk_up="repo_root", tools=()))
+        capabilities.append(RepoSymbolMap(root=settings.sandbox.working_dir))
     budget_state = ThinkingBudgetState()
     if settings.agent.adaptive_reasoning:
         capabilities.append(build_adaptive_reasoning(settings.agent, budget_state=budget_state))
