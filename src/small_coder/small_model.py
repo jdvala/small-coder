@@ -274,9 +274,78 @@ def _find_closest_snippet(file_text: str, old_text: str, *, max_lines: int = 16)
     return "\n".join(f"  L{i + 1}: {lines[i]}" for i in range(best_start, end))
 
 
+def _reindent_lines(new_text: str, actual_prefix: str, old_base_indent: int) -> list[str]:
+    """Shift `new_text` lines by the indentation delta between actual and old text."""
+    result: list[str] = []
+    for line in new_text.splitlines():
+        if not line.strip():
+            result.append("")
+            continue
+        cur_indent = len(line) - len(line.lstrip(" \t"))
+        if cur_indent >= old_base_indent:
+            prefix = actual_prefix + line[old_base_indent:cur_indent]
+        else:
+            dedent = old_base_indent - cur_indent
+            prefix = actual_prefix[:-dedent] if dedent < len(actual_prefix) else ""
+        result.append(prefix + line.lstrip(" \t"))
+    return result
+
+
+def _apply_normalized_indent_edit(file_text: str, old_text: str, new_text: str) -> str | None:
+    """Apply `edit_file` when `old_text` matches one unique block ignoring indentation."""
+    old_lines = old_text.splitlines()
+    if not old_lines or not any(line.strip() for line in old_lines):
+        return None
+    file_lines = file_text.splitlines(keepends=True)
+    if len(old_lines) > len(file_lines):
+        return None
+    old_stripped = [line.strip() for line in old_lines]
+    matches = [
+        i
+        for i in range(len(file_lines) - len(old_lines) + 1)
+        if [line.strip() for line in file_lines[i : i + len(old_lines)]] == old_stripped
+    ]
+    if len(matches) != 1:
+        return None
+    idx = matches[0]
+    actual_prefix, old_base_indent = "", 0
+    for file_line, old_line in zip(file_lines[idx : idx + len(old_lines)], old_lines, strict=True):
+        if old_line.strip():
+            actual_prefix = file_line[: len(file_line) - len(file_line.lstrip(" \t"))]
+            old_base_indent = len(old_line) - len(old_line.lstrip(" \t"))
+            break
+    reindented = _reindent_lines(new_text, actual_prefix, old_base_indent)
+    trailing_nl = "\n" if reindented and file_lines[idx + len(old_lines) - 1].endswith("\n") else ""
+    replacement = "\n".join(reindented) + trailing_nl
+    return "".join(file_lines[:idx]) + replacement + "".join(file_lines[idx + len(old_lines) :])
+
+
 @dataclass
 class EditFileRecovery(AbstractCapability[AgentDepsT]):
-    """Append closest matching lines when `edit_file` fails to find `old_text`."""
+    """Recover indentation mismatches or append closest lines when `edit_file` fails."""
+
+    async def _try_normalized_edit(
+        self, ctx: RunContext[AgentDepsT], args: dict[str, Any]
+    ) -> str | None:
+        path = args.get("path")
+        old_text = args.get("old_text")
+        new_text = args.get("new_text")
+        if (
+            not isinstance(path, str)
+            or not isinstance(old_text, str)
+            or not isinstance(new_text, str)
+        ):
+            return None
+        file_text = ""
+        with contextlib.suppress(Exception):
+            file_text = await ctx.workspace.read_text(path)
+        if not file_text:
+            return None
+        updated = _apply_normalized_indent_edit(file_text, old_text, new_text)
+        if updated is None:
+            return None
+        await ctx.workspace.write_text(path, updated)
+        return f"Edited {path} (matched with normalized indentation)."
 
     async def _build_hint(
         self, ctx: RunContext[AgentDepsT], args: dict[str, Any], message: str
@@ -318,6 +387,9 @@ class EditFileRecovery(AbstractCapability[AgentDepsT]):
             msg = str(exc)
             if "not found in" not in msg:
                 raise
+            recovered = await self._try_normalized_edit(ctx, args)
+            if recovered is not None:
+                return recovered
             hint = await self._build_hint(ctx, args, msg)
             if isinstance(exc, ToolRetryError):
                 raise ToolRetryError(replace(exc.tool_retry, content=hint)) from exc
