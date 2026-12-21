@@ -115,9 +115,13 @@ async def test_harbor_agent_reads_edits_and_runs_commands_in_environment(tmp_pat
         n_output_tokens: int = 0
 
     ctx = _Ctx()
-    agent = SmallCoderHarborAgent(model=_streaming_model(model_fn))
+    logs_dir = tmp_path / "agent_logs"
+    agent = SmallCoderHarborAgent(logs_dir=logs_dir, model=_streaming_model(model_fn))
     await agent.setup(env)
     await agent.run("Update greet() to return 'new'", env, ctx)
 
     assert target.read_text(encoding="utf-8") == "def greet():\n    return 'new'\n"
     assert any("edit_file" not in cmd and "python3 -c" in cmd for cmd in env.commands)
+    log_text = (logs_dir / "small_coder.log").read_text(encoding="utf-8")
+    assert "CALL edit_file" in log_text
+    assert "DONE run_command" in log_text
