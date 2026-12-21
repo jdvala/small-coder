@@ -18,7 +18,7 @@ from pydantic_ai.capabilities import (
     RetryOnModelErrors,
 )
 from pydantic_ai.messages import ToolCallPart
-from pydantic_ai.models import Model
+from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
 from pydantic_ai.workspaces import WorkspaceRef
@@ -139,6 +139,44 @@ def find_blocked_git_subcommand(command: str) -> str | None:
         if sub in _BLOCKED_GIT_SUBCOMMANDS:
             return sub
     return None
+
+
+@dataclass
+class PrefixPreservingReportBudget(ReportRemainingBudget[Any]):
+    """Emit remaining-budget reminders only when requests or tool calls run low."""
+
+    request_limit: int = 40
+    tool_calls_limit: int = 80
+    low_threshold: int = 5
+
+    async def before_model_request(
+        self,
+        ctx: RunContext[Any],
+        request_context: ModelRequestContext,
+    ) -> ModelRequestContext:
+        rem_reqs = self.request_limit - ctx.usage.requests
+        rem_tools = self.tool_calls_limit - ctx.usage.tool_calls
+        if rem_reqs > self.low_threshold and rem_tools > self.low_threshold:
+            return request_context
+        return await super().before_model_request(ctx, request_context)
+
+
+@dataclass
+class PeriodicSystemReminders(SystemReminders[Any]):
+    """Skip goal-reanchor reminders on short runs to preserve local KV/prefix cache."""
+
+    min_requests: int = 5
+    interval: int = 5
+
+    async def before_model_request(
+        self,
+        ctx: RunContext[Any],
+        request_context: ModelRequestContext,
+    ) -> ModelRequestContext:
+        req_num = ctx.usage.requests
+        if req_num < self.min_requests or req_num % self.interval != 0:
+            return request_context
+        return await super().before_model_request(ctx, request_context)
 
 
 @dataclass
@@ -399,11 +437,16 @@ def build_capabilities(
     if harness.require_verification:
         capabilities.append(RequireVerification())
     if harness.report_remaining_budget:
-        capabilities.append(ReportRemainingBudget())
+        capabilities.append(
+            PrefixPreservingReportBudget(
+                request_limit=harness.request_limit,
+                tool_calls_limit=harness.tool_calls_limit,
+            )
+        )
     if harness.wrap_up_at_limits:
         capabilities.append(WrapUpAtLimits())
     if harness.goal_reanchor:
-        capabilities.append(SystemReminders(dynamic_reminders=[GoalReanchor()]))
+        capabilities.append(PeriodicSystemReminders(dynamic_reminders=[GoalReanchor()]))
     if harness.tool_budget_total is not None:
         capabilities.append(ToolBudgets(total=harness.tool_budget_total))
     if harness.retry_on_model_errors:

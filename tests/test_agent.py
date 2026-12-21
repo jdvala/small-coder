@@ -312,6 +312,78 @@ def test_git_commit_and_merge_are_blocked_even_in_yolo_mode(tmp_path: Path) -> N
     assert len(tool_returns) == 1
 
 
+@pytest.mark.anyio
+async def test_prefix_preserving_budget_and_reminders_skip_early_requests(tmp_path: Path) -> None:
+    from pydantic_ai import Agent, RunContext
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+    from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
+    from pydantic_ai.usage import RunUsage, UsageLimits
+    from pydantic_ai_harness.system_reminders import GoalReanchor
+
+    from small_coder.agent import PeriodicSystemReminders, PrefixPreservingReportBudget
+
+    limits = UsageLimits(request_limit=10, tool_calls_limit=20)
+    budget = PrefixPreservingReportBudget(request_limit=10, tool_calls_limit=20, low_threshold=3)
+    reminders = PeriodicSystemReminders(
+        dynamic_reminders=[GoalReanchor()], min_requests=5, interval=5
+    )
+
+    msg = ModelRequest(parts=[UserPromptPart("hi")])
+    req_ctx = ModelRequestContext(
+        model=TestModel(),
+        messages=[msg],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(),
+    )
+
+    early_ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(requests=2, tool_calls=2),
+        usage_limits=limits,
+        messages=[msg],
+        pending_messages=[],
+    )
+    await budget.before_model_request(early_ctx, req_ctx)
+    assert early_ctx.pending_messages == []
+
+    late_ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(requests=8, tool_calls=5),
+        usage_limits=limits,
+        messages=[msg],
+        pending_messages=[],
+    )
+    await budget.before_model_request(late_ctx, req_ctx)
+    assert len(late_ctx.pending_messages or []) == 1
+
+    # End-to-end: short 2-step agent run should have zero injected budget/reminder parts.
+    agent = Agent(TestModel(), capabilities=[budget, reminders])
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(parts=[ToolCallPart("ping", {})])
+        return ModelResponse(parts=[TextPart("done")])
+
+    @agent.tool_plain
+    def ping() -> str:
+        return "pong"
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = await agent.run("hi", usage_limits=limits)
+
+    part_kinds = [
+        getattr(part, "part_kind", None)
+        for m in res.all_messages()
+        for part in getattr(m, "parts", [])
+    ]
+    assert "capability" not in part_kinds
+
+
 def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
     tmp_path: Path,
 ) -> None:
