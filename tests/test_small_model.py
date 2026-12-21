@@ -336,7 +336,7 @@ async def test_edit_file_recovery_appends_closest_lines_on_mismatch(tmp_path: Pa
                         "edit_file",
                         {
                             "path": "demo.py",
-                            "old_text": "def greet():\n  return 'hello'",
+                            "old_text": "def greet():\n    return 'world'",
                             "new_text": "def greet():\n    return 'hi'",
                         },
                     )
@@ -356,6 +356,68 @@ async def test_edit_file_recovery_appends_closest_lines_on_mismatch(tmp_path: Pa
     ]
     assert any("Closest lines in demo.py" in str(text) for text in returns)
     assert any("L2:     return 'hello'" in str(text) for text in returns)
+
+
+@pytest.mark.anyio
+async def test_edit_file_recovery_applies_unique_indentation_mismatch(tmp_path: Path) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai_harness.file_system import FileSystem
+
+    from small_coder.small_model import EditFileRecovery
+
+    target = tmp_path / "demo.py"
+    target.write_text(
+        "class Greeter:\n    def greet(self):\n        return 'hello'\n",
+        encoding="utf-8",
+    )
+
+    agent = Agent(
+        capabilities=[
+            FileSystem(tools=("read_file", "write_file", "edit_file"), working_dir=tmp_path),
+            EditFileRecovery(),
+        ],
+    )
+
+    async def model_fn(messages: list[Any], info: Any) -> Any:
+        del info
+        if len(messages) == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="edit_file",
+                        args={
+                            "path": "demo.py",
+                            "old_text": "def greet(self):\n    return 'hello'",
+                            "new_text": "def greet(self):\n    if True:\n        return 'hi'",
+                        },
+                    )
+                ]
+            )
+        return ModelResponse(parts=[TextPart("done")])
+
+    with agent.override(model=FunctionModel(model_fn)):
+        res = await agent.run("Update greet")
+
+    assert res.output == "done"
+    assert target.read_text(encoding="utf-8") == (
+        "class Greeter:\n    def greet(self):\n        if True:\n            return 'hi'\n"
+    )
+    returns = [
+        part.content
+        for msg in res.all_messages()
+        for part in getattr(msg, "parts", [])
+        if getattr(part, "tool_name", None) == "edit_file" and hasattr(part, "content")
+    ]
+    assert any("normalized indentation" in str(text) for text in returns)
+
+
+def test_edit_file_recovery_skips_ambiguous_normalized_matches() -> None:
+    from small_coder.small_model import _apply_normalized_indent_edit
+
+    text = "def a():\n    x = 1\n\ndef b():\n    x = 1\n"
+    assert _apply_normalized_indent_edit(text, "x = 1", "x = 2") is None
 
 
 def test_adaptive_tool_temperature_lowers_temp_on_tool_and_retry_steps() -> None:
