@@ -68,6 +68,7 @@ from small_coder.small_model import (
     AdaptiveToolTemperature,
     EditFileRecovery,
     ExhaustedRetryRecovery,
+    ImmediateSyntaxCheck,
     SetToolStrict,
     ThinkingBudgetState,
     build_adaptive_reasoning,
@@ -438,6 +439,7 @@ def build_capabilities(
     if harness.report_tool_errors:
         capabilities.append(ReportToolErrors())
     capabilities.append(EditFileRecovery())
+    capabilities.append(ImmediateSyntaxCheck())
     capabilities.append(ExhaustedRetryRecovery())
     capabilities.append(build_tool_output_limits(harness.max_command_output_chars))
     capabilities.extend(_build_compaction(settings))

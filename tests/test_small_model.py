@@ -393,3 +393,51 @@ def test_adaptive_tool_temperature_lowers_temp_on_tool_and_retry_steps() -> None
         ],
     )
     assert resolve(retry_ctx).get("temperature") == 0.2
+
+
+@pytest.mark.anyio
+async def test_immediate_syntax_check_flags_broken_python_and_silent_on_valid(
+    tmp_path: Path,
+) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai_harness.file_system import FileSystem
+
+    from small_coder.small_model import ImmediateSyntaxCheck
+
+    agent = Agent(
+        TestModel(),
+        capabilities=[
+            FileSystem(tools=("read_file", "write_file", "edit_file"), working_dir=tmp_path),
+            ImmediateSyntaxCheck(),
+        ],
+    )
+    step = 0
+
+    def model_fn(messages: list[Any], info: Any) -> Any:
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("write_file", {"path": "ok.py", "content": "x = 1\n"})]
+            )
+        if step == 2:
+            return ModelResponse(
+                parts=[ToolCallPart("write_file", {"path": "bad.py", "content": "def broken(:\n"})]
+            )
+        return ModelResponse(parts=[TextPart("checked")])
+
+    with agent.override(model=FunctionModel(model_fn)):
+        res = await agent.run("Write files")
+
+    assert res.output == "checked"
+    returns = [
+        str(part.content)
+        for msg in res.all_messages()
+        for part in getattr(msg, "parts", [])
+        if getattr(part, "tool_name", None) == "write_file" and hasattr(part, "content")
+    ]
+    assert any("ok.py" in text and "syntax check failed" not in text for text in returns)
+    assert any("SyntaxError in bad.py" in text for text in returns)
