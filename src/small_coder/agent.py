@@ -65,6 +65,7 @@ from small_coder.plugins import (
 from small_coder.settings import AppSettings, HarnessSettings, SandboxSettings
 from small_coder.small_model import (
     SMALL_MODEL_INSTRUCTIONS,
+    EditFileRecovery,
     ExhaustedRetryRecovery,
     SetToolStrict,
     ThinkingBudgetState,
@@ -428,6 +429,7 @@ def build_capabilities(
         capabilities.append(RepairToolArguments())
     if harness.report_tool_errors:
         capabilities.append(ReportToolErrors())
+    capabilities.append(EditFileRecovery())
     capabilities.append(ExhaustedRetryRecovery())
     capabilities.append(build_tool_output_limits(harness.max_command_output_chars))
     capabilities.extend(_build_compaction(settings))

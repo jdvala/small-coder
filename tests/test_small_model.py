@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterable, AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -301,3 +302,57 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
     ]
     assert any("Concluding notes before cutoff:" in text for text in enqueued)
     assert any("step 7 verify output" in text for text in enqueued)
+
+
+@pytest.mark.anyio
+async def test_edit_file_recovery_appends_closest_lines_on_mismatch(tmp_path: Path) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai_harness.file_system import FileSystem
+
+    from small_coder.small_model import EditFileRecovery
+
+    target = tmp_path / "demo.py"
+    target.write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+
+    agent = Agent(
+        TestModel(),
+        capabilities=[
+            FileSystem(tools=("read_file", "write_file", "edit_file"), working_dir=tmp_path),
+            EditFileRecovery(),
+        ],
+    )
+    step = 0
+
+    def model_fn(messages: list[Any], info: Any) -> Any:
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "edit_file",
+                        {
+                            "path": "demo.py",
+                            "old_text": "def greet():\n  return 'hello'",
+                            "new_text": "def greet():\n    return 'hi'",
+                        },
+                    )
+                ]
+            )
+        return ModelResponse(parts=[TextPart("recovered")])
+
+    with agent.override(model=FunctionModel(model_fn)):
+        res = await agent.run("Update greet")
+
+    assert res.output == "recovered"
+    returns = [
+        part.content
+        for msg in res.all_messages()
+        for part in getattr(msg, "parts", [])
+        if getattr(part, "tool_name", None) == "edit_file" and hasattr(part, "content")
+    ]
+    assert any("Closest lines in demo.py" in str(text) for text in returns)
+    assert any("L2:     return 'hello'" in str(text) for text in returns)
