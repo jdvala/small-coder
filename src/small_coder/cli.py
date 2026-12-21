@@ -36,7 +36,7 @@ from small_coder.agent import (
 )
 from small_coder.display import format_usage_summary, make_event_stream_handler
 from small_coder.permissions import Approver, make_terminal_approver
-from small_coder.plugins import PluginError, needs_project_sync
+from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
 from small_coder.sandbox import build_sandbox_image
 from small_coder.settings import AppSettings, load_settings
 from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
@@ -316,12 +316,13 @@ async def _cleanup_sandbox_ref(
     if needs_project_sync(settings.sandbox):
         syncer = build_workspace_ref_syncer(settings.sandbox)
         try:
-            count = await syncer(active_ref)
+            files = await syncer(active_ref)
         except Exception as exc:
             console.print(f"[red]Sync-back failed: {escape(str(exc))}[/red]")
         else:
-            if count > 0:
-                console.print(f"[dim]Synced {count} changed file(s) from sandbox.[/dim]")
+            if files:
+                msg = format_sync_back_summary(files, show_files=settings.sandbox.show_synced_files)
+                console.print(f"[dim]{escape(msg)}[/dim]")
     if not settings.sandbox.keep_sandbox:
         destroyer = build_workspace_ref_destroyer(settings.sandbox)
         await destroyer(active_ref)
@@ -402,16 +403,14 @@ async def run_repl(
                 else:
                     syncer = build_workspace_ref_syncer(settings.sandbox)
                     try:
-                        count = await syncer(active_ref)
+                        files = await syncer(active_ref)
                     except Exception as exc:
                         console.print(f"[red]Sync-back failed: {escape(str(exc))}[/red]")
                     else:
-                        msg = (
-                            f"Synced {count} changed file(s) from sandbox."
-                            if count > 0
-                            else "No changed files in sandbox."
+                        msg = format_sync_back_summary(
+                            files, show_files=settings.sandbox.show_synced_files
                         )
-                        console.print(f"[dim]{msg}[/dim]")
+                        console.print(f"[dim]{escape(msg)}[/dim]")
                 continue
 
             handled, should_exit, updated = handle_slash_command(

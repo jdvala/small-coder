@@ -177,18 +177,18 @@ def build_workspace_ref_destroyer(
 def build_workspace_ref_syncer(
     settings: AppSettings | SandboxSettings,
     entry_points: Mapping[str, Any] | None = None,
-) -> Callable[[WorkspaceRef | None], Awaitable[int]]:
+) -> Callable[[WorkspaceRef | None], Awaitable[list[str]]]:
     """Build an async callback that copies modified sandbox files back to the host."""
     sandbox, workspace_cap = _resolve_sandbox_capability(settings, entry_points)
     if not needs_project_sync(sandbox):
 
-        async def _noop(ref: WorkspaceRef | None) -> int:
+        async def _noop(ref: WorkspaceRef | None) -> list[str]:
             del ref
-            return 0
+            return []
 
         return _noop
 
-    async def sync(ref: WorkspaceRef | None) -> int:
+    async def sync(ref: WorkspaceRef | None) -> list[str]:
         return await sync_back_workspace_ref(workspace_cap, ref, sandbox.working_dir)
 
     return sync

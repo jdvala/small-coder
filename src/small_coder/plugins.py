@@ -9,7 +9,7 @@ import platform
 import sys
 import tarfile
 import warnings
-from collections.abc import Callable, Mapping, MutableSet
+from collections.abc import Callable, Mapping, MutableSet, Sequence
 from dataclasses import dataclass, field
 from importlib import import_module
 from importlib.metadata import entry_points as load_metadata_entry_points
@@ -464,8 +464,8 @@ def needs_project_sync(settings: SandboxSettings) -> bool:
     )
 
 
-def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> int:
-    changed = 0
+def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> list[str]:
+    changed: list[str] = []
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
         for member in tar.getmembers():
             if not member.isfile():
@@ -486,11 +486,22 @@ def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> int:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-            changed += 1
+            changed.append(rel.as_posix())
     return changed
 
 
-async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> int:
+def format_sync_back_summary(files: Sequence[str], *, show_files: bool = True) -> str:
+    """Format a user-facing summary of files synced back from a sandbox."""
+    if not files:
+        return "No changed files in sandbox."
+    header = f"Synced {len(files)} changed file(s) from sandbox."
+    if not show_files:
+        return header
+    listing = "\n".join(f"  - {path}" for path in files)
+    return f"{header}\n{listing}"
+
+
+async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> list[str]:
     """Copy modified or new files from a sandbox `workspace` back into `host_dir`."""
     root = host_dir.resolve()
     archive_name = ".small_coder_sync_back.tar.gz"
@@ -516,17 +527,17 @@ async def sync_back_workspace_ref(
     capability: AbstractCapability[Any],
     ref: WorkspaceRef | None,
     host_dir: Path,
-) -> int:
+) -> list[str]:
     """Resolve `ref` on `capability` and copy changed files back to `host_dir`."""
     if ref is None:
-        return 0
+        return []
     ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
     resolved = capability.get_workspace(ctx, ref=ref)
     if resolved is None:
-        return 0
+        return []
     ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
     if ws.read_only:
-        return 0
+        return []
     await ws.working_dir()
     return await sync_back_workspace_files(ws, host_dir)
 

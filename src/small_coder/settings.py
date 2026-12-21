@@ -113,6 +113,7 @@ class SandboxSettings(BaseModel):
     mount_project: bool = True
     keep_sandbox: bool = False
     warm_sandbox: bool = False
+    show_synced_files: bool = True
     cpus: int | None = Field(default=2, gt=0)
     memory: str | None = "1G"
     container_user: str | None = "1001"
