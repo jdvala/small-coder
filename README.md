@@ -47,6 +47,7 @@ Unlike bind-mounted backends (`docker`, `boxlite`), `apple-container` and `smol`
 - **Only byte-changed files are counted:** `/sync-back` compares container files against the host (excluding `.venv`, `.git`, and caches). After `/sync-back` writes changes, exiting immediately afterward sees `0` differences.
 - **`uv sync` side effects:** Even without agent edits, `uv sync` on the first turn may update `uv.lock` or package metadata, which will be synced back.
 - **Avoid host edits mid-session:** Do not edit files on the host while an unmounted sandbox container is running — sync-back treats any byte mismatch as a container change and will overwrite the host copy.
+- **`git commit` and `git merge` are blocked:** `run_command` blocks `git commit` and `git merge` (even in `--no-permission` / YOLO mode). Because `.git` is excluded from sync-back to protect host repository history, commits made inside an isolated container would be lost on exit while leaving host files unstaged — review synced-back changes and run `git commit` / `git merge` on the host instead.
 
 ## Interactive Full-Screen TUI
 
