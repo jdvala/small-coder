@@ -72,6 +72,7 @@ from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
 from rich.console import Console
 
 from small_coder import __version__
+from small_coder import sessions as sessions_store
 from small_coder.agent import (
     CORE_TOOL_NAMES,
     build_agent,
@@ -118,7 +119,7 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /clear · "
     "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · "
-    "/sandbox · /exit"
+    "/sandbox · /resume [id] · /sessions · /exit"
 )
 _SHORTCUTS_TEXT = (
     "Enter send · Ctrl+J newline · / commands · Esc stop · "
@@ -151,6 +152,8 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/usage", "", "Show cumulative token usage and context %"),
     SlashCommand("/clear", "", "Clear conversation history and transcript"),
     SlashCommand("/new", "", "Wipe context and start a fresh session"),
+    SlashCommand("/resume", "[id]", "Restore a saved session or the latest one"),
+    SlashCommand("/sessions", "", "List saved sessions"),
     SlashCommand("/exit", "", "Exit small-coder"),
 )
 
@@ -1007,6 +1010,7 @@ class FullScreenTUI:
         history: History | None = None,
         permission_state: PermissionSessionState | None = None,
         remembered: set[RememberedApproval] | None = None,
+        sessions_dir: Path | None = None,
     ) -> None:
         self.settings = settings
         self.permission_state = permission_state or PermissionSessionState()
@@ -1015,6 +1019,8 @@ class FullScreenTUI:
         self.transcript = TranscriptState()
         self.status = SessionStatusState(settings=settings)
         self.history: list[ModelMessage] = []
+        self.session_id: str | None = None
+        self.sessions_dir: Path | None = sessions_dir
         self.agent: Agent[Any, str] | None = None
         self.limits: UsageLimits = build_usage_limits(settings.harness)
         self.approver: PromptApprover = self._make_approver()
@@ -1663,6 +1669,7 @@ class FullScreenTUI:
             self.status.last_context_tokens = usage.input_tokens
             self.status.last_turn_summary = format_usage_summary(usage, elapsed)
             self.history = list(result.all_messages())
+            self._persist_session()
         finally:
             self._finish_turn()
 
@@ -1780,6 +1787,10 @@ class FullScreenTUI:
             self._add_welcome()
         elif cmd == "/new":
             self._new_session()
+        elif cmd == "/resume":
+            self._resume_session(arg)
+        elif cmd == "/sessions":
+            self._show_sessions()
         elif cmd == "/permissions":
             self._set_permissions(arg)
         elif cmd == "/expand":
@@ -1848,9 +1859,56 @@ class FullScreenTUI:
         lines.append(f"synced={synced}")
         self.transcript.add_notice("  ".join(lines), tone="dim")
 
+    def _persist_session(self) -> None:
+        """Write the active session to disk, creating an id on first save."""
+        if self.session_id is None:
+            self.session_id = sessions_store.new_session_id()
+        ref = self.status.active_workspace_ref
+        ws_ref = {"provider": ref.provider, "id": ref.id} if ref is not None else None
+        sessions_store.save_session(
+            self.session_id,
+            list(self.history),
+            working_dir=self.settings.sandbox.working_dir,
+            model=self.settings.agent.model,
+            session_usage=self.status.session_usage,
+            workspace_ref=ws_ref,
+            sessions_dir=self.sessions_dir,
+        )
+
+    def _resume_session(self, arg: str) -> None:
+        """Restore a saved session's history and status into this TUI."""
+        session_id = arg.strip() or sessions_store.latest_session_id(sessions_dir=self.sessions_dir)
+        if session_id is None:
+            self.transcript.add_notice("No saved sessions yet.", tone="warning")
+            return
+        record = sessions_store.load_session(session_id, sessions_dir=self.sessions_dir)
+        if record is None:
+            self.transcript.add_notice(f"Session {session_id!r} not found.", tone="error")
+            return
+        self.session_id = record.session_id
+        self.history = list(record.history)
+        self.status.session_usage = record.meta.session_usage
+        self._add_welcome()
+        self.transcript.add_notice(f"Restored session {record.session_id}.", tone="info")
+        self._refresh()
+
+    def _show_sessions(self) -> None:
+        """List saved sessions at the top of the transcript."""
+        records = sessions_store.list_sessions(sessions_dir=self.sessions_dir)
+        if not records:
+            self.transcript.add_notice("No saved sessions yet.", tone="warning")
+            return
+        for meta in records:
+            usage = format_usage_summary(meta.session_usage, 0.0)
+            self.transcript.add_notice(
+                f"{meta.session_id}  {meta.updated_at:.0f}  {usage}",
+                tone="dim",
+            )
+
     def _new_session(self) -> None:
         """Wipe context, usage, and session permissions to start a fresh session."""
         self.history.clear()
+        self.session_id = None
         self.transcript.clear()
         self._queue.clear()
         self.status.session_usage = RunUsage()
@@ -1945,6 +2003,8 @@ async def run_fullscreen_repl(
     permission_state: PermissionSessionState | None = None,
     remembered: set[RememberedApproval] | None = None,
     history_path: Path | None = None,
+    resume: str | None = None,
+    sessions_dir: Path | None = None,
 ) -> None:
     """Run an interactive full-screen TUI session until exit."""
     tui = FullScreenTUI(
@@ -1952,7 +2012,10 @@ async def run_fullscreen_repl(
         history_path=history_path,
         permission_state=permission_state,
         remembered=remembered,
+        sessions_dir=sessions_dir,
     )
+    if resume is not None:
+        tui._resume_session(resume)
     if agent is None:
         tui.agent = build_agent(
             settings,

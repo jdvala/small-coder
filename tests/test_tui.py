@@ -177,7 +177,11 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
         _env_file=None,
         sandbox=SandboxSettings(working_dir=tmp_path),
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
     assert tui.app.full_screen is True
     assert tui.app.mouse_support() is True
     assert tui.header_rule_window.char == "─"
@@ -256,7 +260,11 @@ async def test_editor_expands_for_long_prompt_and_resets_to_three_lines(tmp_path
         _env_file=None,
         sandbox=SandboxSettings(working_dir=tmp_path),
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
     assert tui.editor.window.preferred_height(80, 40).preferred == 3
 
     tui.editor.buffer.text = "\n".join(f"line {index}" for index in range(8))
@@ -276,7 +284,11 @@ async def test_unexpected_turn_error_is_shown_in_transcript_not_crash(tmp_path: 
         sandbox=SandboxSettings(working_dir=tmp_path),
         permissions={"mode": "full", "ask_every_tool": False},
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
 
     class BoomAgent:
         async def run(self, *args: Any, **kwargs: Any) -> Any:
@@ -329,7 +341,11 @@ async def test_turn_usage_is_rendered_in_footer_not_transcript(tmp_path: Path) -
         sandbox=SandboxSettings(working_dir=tmp_path),
         permissions={"mode": "full", "ask_every_tool": False},
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
 
     class FakeResult:
         usage = RunUsage(
@@ -520,7 +536,11 @@ def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None
     )
     copied: list[str] = []
     monkeypatch.setattr("small_coder.tui._copy_to_clipboard", copied.append)
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
     tui._copy_selection("selected text")
     assert copied == ["selected text"]
 
@@ -572,7 +592,11 @@ def test_ctrl_p_safeguards_view_scrolls_and_toggles(tmp_path: Path) -> None:
         _env_file=None,
         sandbox=SandboxSettings(working_dir=tmp_path),
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
     assert tui._show_safeguards is False
     assert tui.toggle_safeguards() is True
 
@@ -642,6 +666,7 @@ async def test_tui_reuses_active_workspace_ref_across_turns(tmp_path: Path) -> N
     tui = FullScreenTUI(
         AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
         history_path=tmp_path / "history.txt",
+        sessions_dir=tmp_path / "sessions",
     )
     ref = WorkspaceRef(provider="apple-container", id="c-session")
     seen_workspaces: list[WorkspaceRef | None] = []
@@ -736,7 +761,11 @@ def test_slashes_diffs_command_lists_modified_files(tmp_path: Path) -> None:
         sandbox=SandboxSettings(working_dir=tmp_path),
         permissions={"mode": "full", "ask_every_tool": False},
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
 
     tui._handle_slash("/diffs")
     assert any("No file diffs recorded yet" in entry.text for entry in tui.transcript.entries)
@@ -763,7 +792,11 @@ def test_slashes_sandbox_command_reports_settings(tmp_path: Path) -> None:
         sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
         permissions={"mode": "full", "ask_every_tool": False},
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
 
     tui._handle_slash("/sandbox")
     notices = [entry.text for entry in tui.transcript.entries if entry.kind == "notice"]
@@ -798,7 +831,11 @@ def test_new_command_wipes_context_usage_and_session_permissions(tmp_path: Path)
         _env_file=None,
         sandbox=SandboxSettings(backend="apple-container", working_dir=tmp_path),
     )
-    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
     old_agent = build_agent(settings)
     tui.agent = old_agent
     tui.history.append(cast(Any, object()))
@@ -894,3 +931,47 @@ def test_tui_captures_logging_warnings_and_clears_renderer_on_resize(
     assert cleared == 0
     tui.app.before_render.fire()
     assert cleared == 1
+
+
+@pytest.mark.anyio
+async def test_tui_resume_and_sessions_commands(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    from small_coder import sessions as sessions_store
+
+    sessions_dir = tmp_path / "sessions"
+    settings = AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path))
+    sessions_store.save_session(
+        "s-tui-1",
+        [ModelRequest(parts=[UserPromptPart(content="hello saved")])],
+        working_dir=tmp_path,
+        model=settings.agent.model,
+        session_usage=RunUsage(input_tokens=42, output_tokens=7, requests=1),
+        sessions_dir=sessions_dir,
+    )
+
+    tui = FullScreenTUI(settings, history=InMemoryHistory(), sessions_dir=sessions_dir)
+    tui._handle_slash("/sessions")
+    assert any("s-tui-1" in e.text for e in tui.transcript.entries)
+
+    tui._handle_slash("/resume s-tui-1")
+    assert tui.session_id == "s-tui-1"
+    assert len(tui.history) == 1
+    assert tui.status.session_usage.input_tokens == 42
+
+    resumed_histories: list[int] = []
+
+    async def fake_run(self: FullScreenTUI) -> None:
+        resumed_histories.append(len(self.history))
+
+    monkeypatch.setattr(FullScreenTUI, "run", fake_run)
+    await run_fullscreen_repl(
+        settings,
+        agent=cast(Any, object()),
+        history_path=tmp_path / "history.txt",
+        resume="",
+        sessions_dir=sessions_dir,
+    )
+    assert resumed_histories == [1]

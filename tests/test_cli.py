@@ -227,7 +227,13 @@ async def test_run_repl_headless_multiturn_and_error_recovery(tmp_path: Path) ->
     buf = StringIO()
     console = Console(file=buf, force_terminal=False, no_color=True)
     with agent.override(model=FunctionModel(model_fn, stream_function=stream_fn)):
-        await run_repl(settings, console=console, agent=agent, prompt_fn=fake_prompt)
+        await run_repl(
+            settings,
+            console=console,
+            agent=agent,
+            prompt_fn=fake_prompt,
+            sessions_dir=tmp_path / "sessions",
+        )
 
     out = buf.getvalue()
     assert "First reply" in out
