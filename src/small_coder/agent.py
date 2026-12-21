@@ -437,7 +437,7 @@ def build_capabilities(
     if harness.report_stale_files:
         capabilities.append(ReportStaleFiles())
     if harness.require_verification:
-        capabilities.append(RequireVerification())
+        capabilities.append(RequireVerification(edit_commands=(), max_attempts=1))
     if harness.report_remaining_budget:
         capabilities.append(
             PrefixPreservingReportBudget(

@@ -384,6 +384,58 @@ async def test_prefix_preserving_budget_and_reminders_skip_early_requests(tmp_pa
     assert "capability" not in part_kinds
 
 
+@pytest.mark.anyio
+async def test_require_verification_skips_inspection_commands_and_triggers_on_file_edits(
+    tmp_path: Path,
+) -> None:
+    from pydantic_ai.models import ModelResponse, TextPart, ToolCallPart
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(no_permission=True),
+        harness=HarnessSettings(require_verification=True),
+    )
+    agent = build_agent(settings)
+
+    # 1. Read-only `python -c` via run_command should NOT trigger RequireVerification.
+    step_ro = 0
+
+    def ro_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step_ro
+        step_ro += 1
+        if step_ro == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("run_command", {"command": "python3 -c 'print(123)'"})]
+            )
+        return ModelResponse(parts=[TextPart("inspected")])
+
+    with agent.override(model=_as_function_model(ro_model)):
+        res_ro = await agent.run("Inspect", usage_limits=build_usage_limits(settings.harness))
+
+    assert res_ro.output == "inspected"
+    assert step_ro == 2
+
+    # 2. `write_file` on a .py file without verification SHOULD trigger 1 verification redirect.
+    step_edit = 0
+
+    def edit_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step_edit
+        step_edit += 1
+        if step_edit == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("write_file", {"path": "app.py", "content": "x = 1\n"})]
+            )
+        return ModelResponse(parts=[TextPart("done")])
+
+    with agent.override(model=_as_function_model(edit_model)):
+        res_edit = await agent.run("Write app", usage_limits=build_usage_limits(settings.harness))
+
+    assert res_edit.output == "done"
+    assert step_edit == 3
+
+
 def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
     tmp_path: Path,
 ) -> None:
