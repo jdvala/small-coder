@@ -228,3 +228,76 @@ async def test_overthinking_retry_forces_thinking_false_on_next_request() -> Non
     assert adaptive_cap.select is not None
     assert adaptive_cap.select(ctx) is False
     assert budget_state.suppress_next_thinking is False
+
+
+@pytest.mark.anyio
+async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -> None:
+    from pydantic_ai.messages import SystemPromptPart
+    from pydantic_ai_harness.detect_loops import StreamSample
+
+    budget_state = ThinkingBudgetState()
+    detector = ThinkingBudgetDetector(max_thinking_chars=20, budget_state=budget_state)
+    detector_cap = build_loop_detector(max_thinking_chars=20, budget_state=budget_state)
+    ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[UserPromptPart("hi")])],
+        pending_messages=[],
+    )
+
+    thinking = "\n".join(
+        [
+            "step 1 explore",
+            "step 2 check",
+            "step 3 inspect tui.py",
+            "step 3 inspect tui.py",  # duplicate line should be deduplicated
+            "step 5 edit line 42",
+            "step 6 run make check",
+            "step 7 verify output",
+        ]
+    )
+    rep = await detector.detect(
+        ctx,
+        StreamSample(
+            channel="thinking",
+            tool_name=None,
+            text=thinking,
+            new_chars=len(thinking),
+            total_chars=len(thinking),
+        ),
+    )
+    assert rep is not None
+    assert budget_state.last_cutoff_digest is not None
+    assert budget_state.last_cutoff_digest.splitlines() == [
+        "step 2 check",
+        "step 3 inspect tui.py",
+        "step 5 edit line 42",
+        "step 6 run make check",
+        "step 7 verify output",
+    ]
+
+    assert detector_cap.action is not None and not isinstance(detector_cap.action, str)
+    with pytest.raises(ModelRetry):
+        detector_cap.action(
+            ctx,
+            DetectedLoop(
+                pattern="repeated_thinking",
+                tool_names=(),
+                count=1,
+                window=1,
+                fingerprints=(),
+                message="stop",
+            ),
+        )
+    assert budget_state.last_cutoff_digest is None
+    assert ctx.pending_messages is not None
+    enqueued = [
+        part.content
+        for pending in ctx.pending_messages
+        for msg in pending.messages
+        for part in msg.parts
+        if isinstance(part, SystemPromptPart)
+    ]
+    assert any("Concluding notes before cutoff:" in text for text in enqueued)
+    assert any("step 7 verify output" in text for text in enqueued)
