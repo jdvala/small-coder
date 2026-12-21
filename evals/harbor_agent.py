@@ -27,7 +27,11 @@ from pydantic_ai.workspaces import (
     WorkspaceRef,
 )
 
-from small_coder.agent import SMALL_MODEL_INSTRUCTIONS, build_capabilities
+from small_coder.agent import (
+    SMALL_MODEL_INSTRUCTIONS,
+    build_capabilities,
+    default_agent_retries,
+)
 from small_coder.model import build_model, build_model_settings
 from small_coder.settings import AppSettings, load_settings
 
@@ -233,7 +237,7 @@ class SmallCoderHarborAgent(_HarborBaseAgent):
             name="small_coder",
             instructions=SMALL_MODEL_INSTRUCTIONS,
             model_settings=build_model_settings(settings.agent),
-            retries=3 if settings.harness.detect_loops else 1,
+            retries=default_agent_retries(settings),
             capabilities=caps,
         )
         limits = UsageLimits(
