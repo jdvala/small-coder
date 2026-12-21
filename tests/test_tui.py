@@ -854,3 +854,43 @@ async def test_stream_refresh_throttles_bursts_and_flushes_on_end(
 
     assert refreshes == 1
     tui._cancel_stream_refresh()
+
+
+def test_tui_captures_logging_warnings_and_clears_renderer_on_resize(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import logging
+
+    tui = FullScreenTUI(
+        AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
+        history=InMemoryHistory(),
+    )
+
+    with tui._capture_tui_logs():
+        logger = logging.getLogger("pydantic_ai_harness.compaction")
+        logger.warning("TieredCompaction target unreached")
+        logger.warning("TieredCompaction target unreached")
+
+    assert capsys.readouterr().err == ""
+    notices = [e.text for e in tui.transcript.entries if e.kind == "notice"]
+    assert notices.count("TieredCompaction target unreached") == 1
+
+    cleared = 0
+    sizes = iter([(24, 100), (24, 70)])
+
+    class FakeOutput:
+        def get_size(self) -> Any:
+            rows, cols = next(sizes)
+            return type("Size", (), {"rows": rows, "columns": cols})()
+
+    class FakeRenderer:
+        def clear(self) -> None:
+            nonlocal cleared
+            cleared += 1
+
+    monkeypatch.setattr(tui.app, "output", FakeOutput())
+    monkeypatch.setattr(tui.app, "renderer", FakeRenderer())
+    tui.app.before_render.fire()
+    assert cleared == 0
+    tui.app.before_render.fire()
+    assert cleared == 1
