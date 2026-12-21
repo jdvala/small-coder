@@ -86,7 +86,7 @@ from small_coder.permissions import (
     PromptApprover,
     build_chunked_diff,
 )
-from small_coder.plugins import PluginError, needs_project_sync
+from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
 from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
 from small_coder.tui_theme import build_tui_style
 from small_coder.tui_transcript import (
@@ -1874,16 +1874,14 @@ class FullScreenTUI:
             return
         syncer = build_workspace_ref_syncer(self.settings.sandbox)
         try:
-            count = await syncer(ref)
+            files = await syncer(ref)
         except Exception as exc:
             self.transcript.add_notice(f"Sync-back failed: {exc}", tone="error")
         else:
-            if count == 0:
-                self.transcript.add_notice("No changed files in sandbox.", tone="dim")
-            else:
-                self.transcript.add_notice(
-                    f"Synced {count} changed file(s) from sandbox.", tone="ok"
-                )
+            msg = format_sync_back_summary(
+                files, show_files=self.settings.sandbox.show_synced_files
+            )
+            self.transcript.add_notice(msg, tone="ok" if files else "dim")
         self._refresh()
 
     async def run(self) -> None:
@@ -1925,12 +1923,16 @@ async def run_fullscreen_repl(
             if needs_project_sync(settings.sandbox):
                 syncer = build_workspace_ref_syncer(settings.sandbox)
                 try:
-                    count = await syncer(ref)
+                    files = await syncer(ref)
                 except Exception as exc:
                     print(f"Sync-back failed: {exc}", file=sys.stderr)
                 else:
-                    if count > 0:
-                        print(f"Synced {count} changed file(s) from sandbox.")
+                    if files:
+                        print(
+                            format_sync_back_summary(
+                                files, show_files=settings.sandbox.show_synced_files
+                            )
+                        )
             if not settings.sandbox.keep_sandbox:
                 destroyer = build_workspace_ref_destroyer(settings.sandbox)
                 await destroyer(ref)

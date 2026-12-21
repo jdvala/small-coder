@@ -569,6 +569,24 @@ def _append_char(line: StyledLine, style: str, char: str) -> None:
         line.append((style, char))
 
 
+def _continuation_prefix(line: StyledLine, width: int) -> tuple[StyledLine, int]:
+    if not line:
+        return [], 0
+    style, text = line[0]
+    if style in ("class:transcript.user", "class:transcript.assistant.bar") and text.startswith(
+        " ▎ "
+    ):
+        prefix = [(style, " ▎   ")]
+    elif style == "class:transcript.thinking.header" and text.startswith("  ┆ "):
+        prefix = [(style, "  ┆ ")]
+    else:
+        return [], 0
+    prefix_width = sum(get_cwidth(ch) for _, chunk in prefix for ch in chunk)
+    if prefix_width >= width:
+        return [], 0
+    return prefix, prefix_width
+
+
 def wrap_styled_lines(lines: Sequence[StyledLine], width: int) -> list[StyledLine]:
     """Wrap styled lines to `width` terminal columns while preserving classes."""
     if width <= 0:
@@ -578,6 +596,7 @@ def wrap_styled_lines(lines: Sequence[StyledLine], width: int) -> list[StyledLin
         if not line:
             wrapped.append([])
             continue
+        cont_prefix, cont_width = _continuation_prefix(line, width)
         current: StyledLine = []
         used = 0
         for style, text in line:
@@ -585,8 +604,8 @@ def wrap_styled_lines(lines: Sequence[StyledLine], width: int) -> list[StyledLin
                 char_width = get_cwidth(char)
                 if current and used + char_width > width:
                     wrapped.append(current)
-                    current = []
-                    used = 0
+                    current = list(cont_prefix)
+                    used = cont_width
                 _append_char(current, style, char)
                 used += char_width
         if current:

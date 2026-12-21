@@ -234,3 +234,24 @@ def test_start_thinking_renders_immediately_below_user_prompt() -> None:
     assert rendered == " ▎ ❯ Hi \n\n  ▸ ✦ Thinking..."
     transcript.add_thinking_delta("plan")
     assert "  ▸ ✦ Thinking (4 chars)" in _plain(transcript.render_lines())
+
+
+def test_wrapped_user_assistant_and_thinking_lines_keep_left_bars() -> None:
+    transcript = TranscriptState(show_thinking=True)
+    transcript.add_user("a " * 30)
+    transcript.add_thinking_delta("b " * 30)
+    transcript.add_assistant_delta("c " * 30)
+
+    wrapped = wrap_styled_lines(transcript.render_lines(), 24)
+    rows = ["".join(text for _, text in row) for row in wrapped]
+
+    user_rows = [row for row in rows if "a " in row]
+    thinking_rows = [row for row in rows if "b " in row]
+    assistant_rows = [row for row in rows if "c " in row]
+
+    assert len(user_rows) > 1
+    assert len(thinking_rows) > 1
+    assert len(assistant_rows) > 1
+    assert all(row.startswith(" ▎ ") for row in user_rows)
+    assert all(row.startswith(" ▎ ") for row in assistant_rows)
+    assert all(row.startswith("  ┆ ") for row in thinking_rows)

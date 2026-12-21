@@ -655,9 +655,9 @@ async def test_tui_sync_back_command_and_exit_autosync(
     ref = WorkspaceRef(provider="apple-container", id="c-sync")
 
     def fake_syncer(_sandbox: SandboxSettings) -> Any:
-        async def _sync(target: WorkspaceRef) -> int:
+        async def _sync(target: WorkspaceRef) -> list[str]:
             events.append(("sync", target))
-            return 2
+            return ["src/a.py", "src/b.py"]
 
         return _sync
 
@@ -672,6 +672,7 @@ async def test_tui_sync_back_command_and_exit_autosync(
     monkeypatch.setattr("small_coder.tui.build_workspace_ref_destroyer", fake_destroyer)
 
     sandbox = SandboxSettings(backend="apple-container", working_dir=tmp_path)
+    assert sandbox.show_synced_files is True
     tui = FullScreenTUI(
         AppSettings(_env_file=None, sandbox=sandbox),
         history_path=tmp_path / "history.txt",
@@ -679,7 +680,22 @@ async def test_tui_sync_back_command_and_exit_autosync(
     tui._on_workspace_ref(ref)
     await tui._sync_back()
     assert events == [("sync", ref)]
-    assert any("Synced 2 changed file(s)" in e.text for e in tui.transcript.entries)
+    assert any(
+        "Synced 2 changed file(s) from sandbox." in e.text and "src/a.py" in e.text
+        for e in tui.transcript.entries
+    )
+
+    tui.transcript.clear()
+    tui.settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(
+            backend="apple-container", working_dir=tmp_path, show_synced_files=False
+        ),
+    )
+    await tui._sync_back()
+    last_notice = tui.transcript.entries[-1].text
+    assert last_notice == "Synced 2 changed file(s) from sandbox."
+    assert "src/a.py" not in last_notice
 
     events.clear()
 

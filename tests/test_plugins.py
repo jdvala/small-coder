@@ -374,7 +374,7 @@ async def test_sync_back_workspace_files_copies_changed_and_skips_excluded(
             return archive_bytes
 
     changed = await sync_back_workspace_files(cast(Any, FakeWorkspace()), host)
-    assert changed == 2
+    assert changed == ["app.py", "sub/added.py"]
     assert (host / "app.py").read_text() == "new\n"
     assert (host / "sub" / "added.py").read_text() == "added\n"
     assert (host / "unchanged.py").read_text() == "same\n"
