@@ -27,6 +27,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from small_coder import __version__
+from small_coder import sessions as sessions_store
 from small_coder.agent import (
     CORE_TOOL_NAMES,
     build_agent,
@@ -49,6 +50,8 @@ HELP_TEXT = """Commands:
   /sync-back                   Copy changed files from sandbox to host
   /clear                       Reset conversation history
   /new                         Wipe context and start a fresh session
+  /resume [id]                  Restore a saved session or the latest one
+  /sessions                    List saved sessions
   /help                        Show this help
   /exit                        Exit small-coder"""
 
@@ -61,6 +64,8 @@ SLASH_COMMANDS = [
     "/sync-back",
     "/clear",
     "/new",
+    "/resume",
+    "/sessions",
     "/exit",
 ]
 
@@ -116,6 +121,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-thinking",
         action="store_true",
         help="Disable thinking and adaptive reasoning for fastest responses.",
+    )
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SESSION_ID",
+        help="Resume from a saved session (or the latest when no id is given).",
+    )
+    parser.add_argument(
+        "--continue",
+        dest="resume",
+        action="store_const",
+        const="",
+        default=None,
+        help="Alias for --resume (latest session when no id is given).",
+    )
+    parser.add_argument(
+        "--sessions-dir",
+        type=Path,
+        default=None,
+        help="Directory for saved session files (default: ~/.config/small-coder/sessions).",
     )
     return parser
 
@@ -335,10 +362,17 @@ async def run_repl(
     agent: Agent[Any, str] | None = None,
     approver: Approver | None = None,
     prompt_fn: PromptReader | None = None,
+    resume: str | None = None,
+    sessions_dir: Path | None = None,
 ) -> None:
     """Run an interactive multi-turn terminal coding session."""
     if prompt_fn is None and approver is None and should_use_fullscreen(console):
-        await run_fullscreen_repl(settings, agent=agent)
+        await run_fullscreen_repl(
+            settings,
+            agent=agent,
+            resume=resume,
+            sessions_dir=sessions_dir,
+        )
         return
     remembered: set[RememberedApproval] = set()
     synced_refs: set[str] = set()
@@ -360,7 +394,33 @@ async def run_repl(
     limits = build_usage_limits(settings.harness)
     history: list[ModelMessage] = []
     session_usage = RunUsage()
+    session_id: str | None = None
     read_prompt = prompt_fn or _make_default_prompt_reader()
+
+    def _save_session() -> None:
+        nonlocal session_id
+        if session_id is None:
+            session_id = sessions_store.new_session_id()
+        sessions_store.save_session(
+            session_id,
+            history,
+            working_dir=settings.sandbox.working_dir,
+            model=settings.agent.model,
+            session_usage=session_usage,
+            workspace_ref=None,
+            sessions_dir=sessions_dir,
+        )
+
+    if resume is not None:
+        target = resume.strip() or sessions_store.latest_session_id(sessions_dir=sessions_dir)
+        record = sessions_store.load_session(target, sessions_dir=sessions_dir) if target else None
+        if record is None:
+            console.print("[red]No saved session found.[/red]")
+        else:
+            session_id = record.session_id
+            history = list(record.history)
+            session_usage = record.meta.session_usage
+            console.print(f"[dim]Restored session {record.session_id}[/dim]")
 
     _print_banner(settings, console)
 
@@ -376,9 +436,37 @@ async def run_repl(
             if not text:
                 continue
 
-            if text.strip().lower() == "/new":
+            stripped_text = text.strip()
+            if stripped_text.lower() == "/sessions":
+                records = sessions_store.list_sessions(sessions_dir=sessions_dir)
+                if not records:
+                    console.print("[dim]No saved sessions yet.[/dim]")
+                for rec in records:
+                    console.print(f"[dim]{rec.session_id}  {rec.model}  {rec.updated_at:.0f}[/dim]")
+                continue
+
+            if stripped_text.lower() == "/resume" or stripped_text.lower().startswith("/resume "):
+                target = stripped_text.split(maxsplit=1)[1].strip() if " " in stripped_text else ""
+                if not target:
+                    target = sessions_store.latest_session_id(sessions_dir=sessions_dir) or ""
+                record = (
+                    sessions_store.load_session(target, sessions_dir=sessions_dir)
+                    if target
+                    else None
+                )
+                if record is None:
+                    console.print("[red]No saved session found.[/red]")
+                else:
+                    session_id = record.session_id
+                    history = list(record.history)
+                    session_usage = record.meta.session_usage
+                    console.print(f"[dim]Restored session {record.session_id}[/dim]")
+                continue
+
+            if stripped_text.lower() == "/new":
                 history.clear()
                 session_usage = RunUsage()
+                session_id = None
                 remembered.clear()
                 if agent is None:
                     active_agent = build_agent(
@@ -446,6 +534,8 @@ async def run_repl(
                 console.print("\n[yellow]Interrupted current turn.[/yellow]")
             except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
                 console.print(f"[red]{escape(_format_turn_error(exc, settings))}[/red]")
+            else:
+                _save_session()
     finally:
         await _cleanup_sandbox_ref(settings, active_ref, console)
 
@@ -495,7 +585,12 @@ async def _run_cli(args: argparse.Namespace, console: Console) -> int:
             await _cleanup_sandbox_ref(settings, active_ref, console)
         return 0
 
-    await run_repl(settings, console=console)
+    await run_repl(
+        settings,
+        console=console,
+        resume=getattr(args, "resume", None),
+        sessions_dir=getattr(args, "sessions_dir", None),
+    )
     return 0
 
 
