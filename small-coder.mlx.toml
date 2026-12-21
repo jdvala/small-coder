@@ -3,6 +3,7 @@
 [agent]
 model = "mlx-community/Qwen4-35B-A3B-4bit"
 base_url = "http://127.0.0.1:8000/v1"
+context_window = 131072
 supports_thinking = true
 routine_thinking = "low"
 max_thinking_chars = "8000"
