@@ -41,8 +41,8 @@ class HarnessSettings(BaseModel):
 
     request_limit: int = Field(default=40, gt=0)
     tool_calls_limit: int = Field(default=80, gt=0)
-    max_read_lines: int = Field(default=400, gt=0)
-    max_read_chars: int = Field(default=24_000, gt=0)
+    max_read_lines: int = Field(default=250, gt=0)
+    max_read_chars: int = Field(default=12_000, gt=0)
     max_command_output_chars: int = Field(default=16_000, gt=0)
     command_timeout: float = Field(default=30.0, gt=0.0)
     persist_cwd: bool = True

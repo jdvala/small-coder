@@ -113,3 +113,6 @@ def test_cross_field_validators_reject_invalid_combinations() -> None:
 
 def test_no_permission_yolo_label() -> None:
     assert permission_mode_label(PermissionsSettings(no_permission=True)) == "yolo"
+    harness = HarnessSettings()
+    assert harness.max_read_lines == 250
+    assert harness.max_read_chars == 12_000
