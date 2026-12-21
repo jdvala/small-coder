@@ -7,7 +7,7 @@ import contextlib
 import json
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -414,3 +414,95 @@ class ImmediateSyntaxCheck(AbstractCapability[AgentDepsT]):
         if err is None:
             return result
         return f"{result}\n[Immediate syntax check failed] {err} — fix this before proceeding."
+
+
+_MAP_SKIP_DIRS = frozenset(
+    {
+        ".venv",
+        "venv",
+        ".git",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        "node_modules",
+        "dist",
+        "build",
+    }
+)
+
+
+def _extract_py_symbols(path: Path, *, max_symbols: int = 12) -> list[str]:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=str(path))
+    except (OSError, SyntaxError):
+        return []
+    symbols: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            methods = [
+                n.name for n in node.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+            ][:4]
+            suffix = f"({', '.join(methods)})" if methods else ""
+            symbols.append(f"L{node.lineno} class {node.name}{suffix}")
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            symbols.append(f"L{node.lineno} {node.name}()")
+        if len(symbols) >= max_symbols:
+            break
+    return symbols
+
+
+def build_repo_symbol_map(root: Path, *, max_lines: int = 80, max_chars: int = 3_000) -> str:
+    """Build a compact file-to-symbol outline for `.py` files under `root`."""
+    resolved = root.resolve()
+    if not resolved.is_dir():
+        return ""
+    py_files: list[Path] = []
+    for path in sorted(resolved.rglob("*.py")):
+        rel = path.relative_to(resolved)
+        if any(part in _MAP_SKIP_DIRS for part in rel.parts):
+            continue
+        py_files.append(path)
+    py_files.sort(key=lambda p: ("tests" in p.relative_to(resolved).parts, p.as_posix()))
+
+    lines: list[str] = []
+    total_chars = 0
+    for path in py_files:
+        symbols = _extract_py_symbols(path)
+        if not symbols:
+            continue
+        rel_str = path.relative_to(resolved).as_posix()
+        entry = f"- {rel_str}: {', '.join(symbols)}"
+        if len(lines) >= max_lines or total_chars + len(entry) > max_chars:
+            lines.append("- … (truncated)")
+            break
+        lines.append(entry)
+        total_chars += len(entry) + 1
+    return "\n".join(lines)
+
+
+@dataclass
+class RepoSymbolMap(AbstractCapability[Any]):
+    """Provide a static compact symbol map so small models jump straight to line ranges."""
+
+    root: Path
+    max_lines: int = 80
+    max_chars: int = 3_000
+    _cached: str | None = field(default=None, init=False, repr=False)
+
+    def get_instructions(self) -> Callable[[RunContext[Any]], str | None]:
+        def _instructions(ctx: RunContext[Any]) -> str | None:
+            del ctx
+            if self._cached is None:
+                outline = build_repo_symbol_map(
+                    self.root, max_lines=self.max_lines, max_chars=self.max_chars
+                )
+                self._cached = (
+                    "Repository symbol map (use `read_file` with `start_line`/`end_line`):\n"
+                    f"{outline}"
+                    if outline
+                    else ""
+                )
+            return self._cached or None
+
+        return _instructions
