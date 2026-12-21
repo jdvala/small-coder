@@ -53,9 +53,28 @@ _IN_RESPONSE_PATTERNS = frozenset(
 
 @dataclass
 class ThinkingBudgetState:
-    """Tracks whether the next model request must disable thinking after an interruption."""
+    """Tracks post-cutoff thinking suppression and concluding digest across retries."""
 
     suppress_next_thinking: bool = False
+    last_cutoff_digest: str | None = None
+
+
+def _extract_thinking_digest(text: str, *, max_lines: int = 5, max_chars: int = 500) -> str:
+    """Extract up to `max_lines` unique concluding lines from interrupted thinking."""
+    cleaned = text.replace("<think>", "").replace("</think>", "")
+    unique_lines: list[str] = []
+    seen: set[str] = set()
+    for raw in cleaned.splitlines():
+        line = raw.strip()
+        if not line or line in seen:
+            continue
+        seen.add(line)
+        unique_lines.append(line)
+    tail = unique_lines[-max_lines:]
+    digest = "\n".join(tail)
+    if len(digest) > max_chars:
+        digest = f"…{digest[-(max_chars - 1) :]}"
+    return digest
 
 
 def _unclosed_think_chars(text: str) -> int:
@@ -72,18 +91,27 @@ class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
     """Detect both verbatim repetition and runaway non-repeating thinking."""
 
     max_thinking_chars: int = 2_500
+    budget_state: ThinkingBudgetState | None = None
 
     async def detect(self, ctx: RunContext[AgentDepsT], sample: StreamSample) -> Repetition | None:
         repeated = await super().detect(ctx, sample)
         if repeated is not None:
+            if self.budget_state is not None:
+                self.budget_state.last_cutoff_digest = None
             return repeated
         if sample.channel == "thinking" and sample.total_chars > self.max_thinking_chars:
+            if self.budget_state is not None:
+                self.budget_state.last_cutoff_digest = _extract_thinking_digest(sample.text)
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
         if (
             sample.channel == "text"
             and _unclosed_think_chars(sample.text) > self.max_thinking_chars
         ):
+            if self.budget_state is not None:
+                start = sample.text.rfind("<think>")
+                raw_think = sample.text[start + len("<think>") :] if start >= 0 else sample.text
+                self.budget_state.last_cutoff_digest = _extract_thinking_digest(raw_think)
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
         return None
@@ -93,16 +121,23 @@ def _make_loop_handler(budget_state: ThinkingBudgetState | None):
     def handle(ctx: RunContext[Any], loop: DetectedLoop) -> None:
         """Interrupt overthinking and repeated-action loops with clear course correction."""
         if loop.pattern == "repeated_thinking" and loop.count == 1:
+            digest: str | None = None
             if budget_state is not None:
                 budget_state.suppress_next_thinking = True
-            ctx.enqueue(
-                SystemPromptPart(
-                    content=(
-                        "You spent too long thinking without acting. Stop deliberating and "
-                        "immediately call a tool or give a concise final answer."
-                    )
+                digest = budget_state.last_cutoff_digest
+                budget_state.last_cutoff_digest = None
+            if digest:
+                prompt = (
+                    "Your previous thinking hit the budget limit. Concluding notes before cutoff:\n"
+                    f"{digest}\n\n"
+                    "Stop deliberating and immediately call a tool or give a concise final answer."
                 )
-            )
+            else:
+                prompt = (
+                    "You spent too long thinking without acting. Stop deliberating and "
+                    "immediately call a tool or give a concise final answer."
+                )
+            ctx.enqueue(SystemPromptPart(content=prompt))
             raise ModelRetry("Thinking budget exceeded; take concrete action now.")
 
         ctx.enqueue(SystemPromptPart(content=loop.message))
@@ -154,7 +189,10 @@ def build_loop_detector(
         repeated_result_threshold=3,
         alternating_calls_threshold=3,
         repeated_text_threshold=3,
-        stream_detector=ThinkingBudgetDetector(max_thinking_chars=max_thinking_chars),
+        stream_detector=ThinkingBudgetDetector(
+            max_thinking_chars=max_thinking_chars,
+            budget_state=budget_state,
+        ),
         action=_make_loop_handler(budget_state),
     )
 
