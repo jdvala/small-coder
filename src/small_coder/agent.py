@@ -65,6 +65,7 @@ from small_coder.plugins import (
 from small_coder.settings import AppSettings, HarnessSettings, SandboxSettings
 from small_coder.small_model import (
     SMALL_MODEL_INSTRUCTIONS,
+    AdaptiveToolTemperature,
     EditFileRecovery,
     ExhaustedRetryRecovery,
     SetToolStrict,
@@ -421,6 +422,13 @@ def build_capabilities(
     budget_state = ThinkingBudgetState()
     if settings.agent.adaptive_reasoning:
         capabilities.append(build_adaptive_reasoning(settings.agent, budget_state=budget_state))
+    if settings.agent.tool_temperature is not None:
+        capabilities.append(
+            AdaptiveToolTemperature(
+                tool_temperature=settings.agent.tool_temperature,
+                default_temperature=settings.agent.temperature,
+            )
+        )
     if harness.detect_loops:
         capabilities.append(
             build_loop_detector(settings.agent.max_thinking_chars, budget_state=budget_state)
