@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from typing import Any
 
 from pydantic_ai import RunContext
-from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.exceptions import ModelRetry, ToolFailed, UnexpectedModelBehavior
+from pydantic_ai.capabilities import AbstractCapability, WrapToolExecuteHandler
+from pydantic_ai.exceptions import ModelRetry, ToolFailed, ToolRetryError, UnexpectedModelBehavior
 from pydantic_ai.messages import (
     BaseToolReturnPart,
     ModelRequest,
@@ -240,6 +242,81 @@ class ExhaustedRetryRecovery(AbstractCapability[AgentDepsT]):
             f"{cause.message}\n\n`{call.tool_name}` failed repeatedly. "
             "Re-read the file or check the workspace state before trying again."
         ) from error
+
+
+def _find_closest_snippet(file_text: str, old_text: str, *, max_lines: int = 16) -> str | None:
+    lines = file_text.splitlines()
+    if not lines or len(lines) > 2_000:
+        return None
+    target_lines = [line.strip() for line in old_text.splitlines() if line.strip()]
+    if not target_lines:
+        return None
+    window = min(max_lines, max(1, len(target_lines) + 2))
+    needle = "\n".join(target_lines)
+    best_score = 0.0
+    best_start = 0
+    for idx in range(max(1, len(lines) - window + 1)):
+        chunk = "\n".join(line.strip() for line in lines[idx : idx + window] if line.strip())
+        if not chunk:
+            continue
+        score = SequenceMatcher(None, needle, chunk).ratio()
+        if score > best_score:
+            best_score = score
+            best_start = idx
+    if best_score < 0.35:
+        return None
+    end = min(len(lines), best_start + window)
+    return "\n".join(f"  L{i + 1}: {lines[i]}" for i in range(best_start, end))
+
+
+@dataclass
+class EditFileRecovery(AbstractCapability[AgentDepsT]):
+    """Append closest matching lines when `edit_file` fails to find `old_text`."""
+
+    async def _build_hint(
+        self, ctx: RunContext[AgentDepsT], args: dict[str, Any], message: str
+    ) -> str:
+        path = args.get("path")
+        old_text = args.get("old_text")
+        if not isinstance(old_text, str):
+            edits = args.get("edits")
+            if isinstance(edits, list) and edits and isinstance(edits[0], dict):
+                old_text = edits[0].get("old_text")
+        if not isinstance(path, str) or not isinstance(old_text, str):
+            return message
+        file_text = ""
+        with contextlib.suppress(Exception):
+            file_text = await ctx.workspace.read_text(path)
+        snippet = _find_closest_snippet(file_text, old_text) if file_text else None
+        if snippet is None:
+            return f"{message} Use `read_file` with `start_line`/`end_line` to verify exact text."
+        return (
+            f"{message}\nClosest lines in {path} "
+            f"(use `read_file` if you need more context):\n{snippet}"
+        )
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[AgentDepsT],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        handler: WrapToolExecuteHandler,
+    ) -> Any:
+        del call
+        try:
+            return await handler(args)
+        except (ModelRetry, ToolRetryError) as exc:
+            if tool_def.name != "edit_file" or not ctx.workspace.attached:
+                raise
+            msg = str(exc)
+            if "not found in" not in msg:
+                raise
+            hint = await self._build_hint(ctx, args, msg)
+            if isinstance(exc, ToolRetryError):
+                raise ToolRetryError(replace(exc.tool_retry, content=hint)) from exc
+            raise ModelRetry(hint) from exc
 
 
 @dataclass
