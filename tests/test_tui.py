@@ -222,7 +222,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert len(tui.approval_panel.children) == 2
     editor_height = cast(Dimension, tui.editor.window.height)
     assert editor_height.min == 3
-    assert editor_height.max == 3
+    assert editor_height.max == 15
     assert len(tui.editor_container.children) == 3
 
     tui._handle_slash("/permissions strict")
@@ -248,6 +248,25 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
 
     tui._handle_slash("/usage")
     assert any("Session usage:" in entry.text for entry in tui.transcript.entries)
+
+
+@pytest.mark.anyio
+async def test_editor_expands_for_long_prompt_and_resets_to_three_lines(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(settings, history=InMemoryHistory())
+    assert tui.editor.window.preferred_height(80, 40).preferred == 3
+
+    tui.editor.buffer.text = "\n".join(f"line {index}" for index in range(8))
+    assert tui.editor.window.preferred_height(80, 40).preferred == 8
+
+    tui.editor.buffer.text = "\n".join(f"line {index}" for index in range(30))
+    assert tui.editor.window.preferred_height(80, 40).preferred == 15
+
+    tui.editor.buffer.reset()
+    assert tui.editor.window.preferred_height(80, 40).preferred == 3
 
 
 @pytest.mark.anyio
