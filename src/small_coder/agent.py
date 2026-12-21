@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from collections.abc import Awaitable, Callable, Mapping, MutableSet
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import (
     AbstractCapability,
     Caching,
@@ -96,6 +99,73 @@ class EnforceCoreTools(AbstractCapability[Any]):
         if extra:
             raise PluginError(f"Extra tools {extra} require `plugins.allow_extra_tools=True`.")
         return tool_defs
+
+
+_SHELL_SPLIT_RE = re.compile(r"(?:&&|\|\||[;\n|])")
+_GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+_BLOCKED_GIT_SUBCOMMANDS = frozenset({"commit", "merge"})
+
+
+def _git_subcommand(tokens: list[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens) and (tokens[idx] == "env" or "=" in tokens[idx]):
+        idx += 1
+    if idx >= len(tokens) or Path(tokens[idx]).name != "git":
+        return None
+    idx += 1
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in _GIT_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok
+    return None
+
+
+def find_blocked_git_subcommand(command: str) -> str | None:
+    """Return blocked git subcommand (`commit` or `merge`) if invoked by `command`."""
+    for segment in _SHELL_SPLIT_RE.split(command):
+        stripped = segment.strip()
+        if not stripped:
+            continue
+        try:
+            tokens = shlex.split(stripped)
+        except ValueError:
+            tokens = stripped.split()
+        sub = _git_subcommand(tokens)
+        if sub in _BLOCKED_GIT_SUBCOMMANDS:
+            return sub
+    return None
+
+
+@dataclass
+class BlockGitCommitAndMerge(AbstractCapability[Any]):
+    """Prevent `run_command` from executing `git commit` or `git merge`."""
+
+    async def before_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        del ctx, call
+        if tool_def.name != "run_command":
+            return args
+        command = args.get("command")
+        if not isinstance(command, str):
+            return args
+        blocked = find_blocked_git_subcommand(command)
+        if blocked is not None:
+            raise ModelRetry(
+                f"`git {blocked}` is disabled in this harness. "
+                "Leave your changes in the working tree for the user to commit/merge."
+            )
+        return args
 
 
 @dataclass
@@ -288,6 +358,7 @@ def build_capabilities(
                 max_output_chars=harness.max_command_output_chars,
                 persist_cwd=harness.persist_cwd,
             ),
+            BlockGitCommitAndMerge(),
         ]
     )
     if not settings.permissions.no_permission:
