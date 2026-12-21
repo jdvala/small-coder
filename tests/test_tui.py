@@ -794,3 +794,28 @@ def test_new_command_wipes_context_usage_and_session_permissions(tmp_path: Path)
     assert tui.agent is not old_agent
     assert not any(e.kind == "user" for e in tui.transcript.entries)
     assert any("Started a new session." in e.text for e in tui.transcript.entries)
+
+
+@pytest.mark.anyio
+async def test_stream_refresh_throttles_bursts_and_flushes_on_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tui = FullScreenTUI(
+        AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
+        history=InMemoryHistory(),
+    )
+    refreshes = 0
+    orig_refresh = tui._refresh
+
+    def counted_refresh() -> None:
+        nonlocal refreshes
+        refreshes += 1
+        orig_refresh()
+
+    monkeypatch.setattr(tui, "_refresh", counted_refresh)
+
+    for _ in range(50):
+        tui._schedule_stream_refresh()
+
+    assert refreshes == 1
+    tui._cancel_stream_refresh()

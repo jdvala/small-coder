@@ -175,6 +175,7 @@ _IGNORED_DIRS = frozenset(
 _MAX_PROJECT_FILES = 2000
 _MAX_FILE_SUGGESTIONS = 50
 _MAX_DIFF_LISTING = 8
+_STREAM_REFRESH_INTERVAL = 0.04
 
 _PERMISSION_MODES: dict[str, tuple[str, bool]] = {
     "strict": ("read-only", True),
@@ -1010,6 +1011,8 @@ class FullScreenTUI:
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
         self._spinner_task: asyncio.Task[None] | None = None
+        self._stream_refresh_handle: asyncio.TimerHandle | None = None
+        self._last_stream_refresh = 0.0
         self._queue: list[str] = []
         self._last_ctrl_c = 0.0
         self._history_path = history_path
@@ -1511,10 +1514,38 @@ class FullScreenTUI:
         return self._show_safeguards
 
     def _refresh(self) -> None:
+        self._last_stream_refresh = time.monotonic()
         self.transcript_control.invalidate()
         self.safeguards_control.invalidate()
         with contextlib.suppress(Exception):
             self.app.invalidate()
+
+    def _cancel_stream_refresh(self) -> None:
+        if self._stream_refresh_handle is not None:
+            self._stream_refresh_handle.cancel()
+            self._stream_refresh_handle = None
+
+    def _schedule_stream_refresh(self) -> None:
+        now = time.monotonic()
+        elapsed = now - self._last_stream_refresh
+        if elapsed >= _STREAM_REFRESH_INTERVAL:
+            self._cancel_stream_refresh()
+            self._refresh()
+            return
+        if self._stream_refresh_handle is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._refresh()
+            return
+        delay = _STREAM_REFRESH_INTERVAL - elapsed
+
+        def _flush() -> None:
+            self._stream_refresh_handle = None
+            self._refresh()
+
+        self._stream_refresh_handle = loop.call_later(delay, _flush)
 
     def _on_accept(self, buffer: Buffer) -> bool:
         text = buffer.text.strip()
@@ -1641,11 +1672,12 @@ class FullScreenTUI:
 
     async def _stream_events(self, ctx: Any, events: AsyncIterable[AgentStreamEvent]) -> None:
         _ = ctx
-        display = TranscriptStreamDisplay(self.transcript, self._refresh)
+        display = TranscriptStreamDisplay(self.transcript, self._schedule_stream_refresh)
         try:
             async for event in events:
                 _dispatch_stream_event(display, event)
         finally:
+            self._cancel_stream_refresh()
             self.transcript.seal_streaming()
             self._refresh()
 
