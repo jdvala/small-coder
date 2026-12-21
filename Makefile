@@ -1,4 +1,4 @@
-.PHONY: run check test fmt lint sandbox-image
+.PHONY: run check test fmt lint sandbox-image eval
 
 run:
 	uv run small-coder --config small-coder.mlx.toml
@@ -25,3 +25,6 @@ lint:
 
 sandbox-image:
 	uv run small-coder --build-sandbox
+
+eval:
+	uv run python -m evals.runner --config small-coder.mlx.toml
