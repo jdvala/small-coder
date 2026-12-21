@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterable, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -938,6 +939,22 @@ def _highlight_line(line: StyledLine, start: int, end: int) -> StyledLine:
     return highlighted
 
 
+class _TranscriptLogHandler(logging.Handler):
+    """Route WARNING+ logs to the TUI transcript instead of raw stderr."""
+
+    def __init__(self, on_message: Callable[[str], None]) -> None:
+        super().__init__(level=logging.WARNING)
+        self._on_message = on_message
+        self._seen: set[str] = set()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = self.format(record).strip()
+        if not msg or msg in self._seen:
+            return
+        self._seen.add(msg)
+        self._on_message(msg)
+
+
 def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     tool = info.call.tool_name
     subject = " ".join(info.subject.splitlines()).strip()
@@ -1324,12 +1341,25 @@ class FullScreenTUI:
         ]
 
     def _build_app(self) -> Application[str]:
+        last_size: tuple[int, int] | None = None
+
+        def _on_before_render(app: Application[str]) -> None:
+            nonlocal last_size
+            size = app.output.get_size()
+            current = (size.rows, size.columns)
+            if last_size is not None and current != last_size:
+                self.transcript_control.invalidate()
+                self.safeguards_control.invalidate()
+                app.renderer.clear()
+            last_size = current
+
         return Application(
             layout=self.layout,
             key_bindings=self._build_key_bindings(),
             style=TUI_STYLE,
             full_screen=True,
             mouse_support=True,
+            before_render=_on_before_render,
         )
 
     def _build_key_bindings(self) -> KeyBindings:
@@ -1885,8 +1915,27 @@ class FullScreenTUI:
             self.transcript.add_notice(msg, tone="ok" if files else "dim")
         self._refresh()
 
+    @contextlib.contextmanager
+    def _capture_tui_logs(self) -> Generator[None]:
+        """Prevent logging/warnings from writing raw text to stderr over the TUI."""
+
+        def _emit(msg: str) -> None:
+            self.transcript.add_notice(msg, tone="dim")
+            self._schedule_stream_refresh()
+
+        handler = _TranscriptLogHandler(_emit)
+        root = logging.getLogger()
+        root.addHandler(handler)
+        logging.captureWarnings(True)
+        try:
+            yield
+        finally:
+            logging.captureWarnings(False)
+            root.removeHandler(handler)
+
     async def run(self) -> None:
-        await self.app.run_async()
+        with self._capture_tui_logs():
+            await self.app.run_async()
 
 
 async def run_fullscreen_repl(

@@ -272,6 +272,7 @@ def _build_compaction(settings: AppSettings) -> list[AbstractCapability[Any]]:
         tiers.append(DeduplicateFileReads(file_key=_read_file_key))
     if harness.compaction_strategy == "clear":
         tiers.append(ClearToolResults(keep_pairs=harness.keep_pairs))
+        tiers.append(SlidingWindowCompaction(keep_messages=harness.keep_messages))
     elif harness.compaction_strategy == "sliding_window":
         tiers.append(SlidingWindowCompaction(keep_messages=harness.keep_messages))
     else:
