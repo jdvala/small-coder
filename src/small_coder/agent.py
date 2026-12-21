@@ -487,6 +487,11 @@ def build_usage_limits(settings: HarnessSettings) -> UsageLimits:
     )
 
 
+def default_agent_retries(settings: AppSettings) -> int:
+    """Return output retry budget, giving loop/thinking recovery ample headroom."""
+    return 10 if settings.harness.detect_loops else 2
+
+
 def build_agent(
     settings: AppSettings | None = None,
     *,
@@ -508,7 +513,7 @@ def build_agent(
         name="small_coder",
         instructions=SMALL_MODEL_INSTRUCTIONS,
         model_settings=model_settings,
-        retries=3 if resolved.harness.detect_loops else 1,
+        retries=default_agent_retries(resolved),
         capabilities=build_capabilities(
             resolved,
             approver=approver,
