@@ -270,6 +270,48 @@ def test_no_permission_yolo_mode_skips_all_approval_checks(tmp_path: Path) -> No
     assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "yolo\n"
 
 
+def test_git_commit_and_merge_are_blocked_even_in_yolo_mode(tmp_path: Path) -> None:
+    from small_coder.agent import find_blocked_git_subcommand
+
+    assert find_blocked_git_subcommand("git commit -m 'msg'") == "commit"
+    assert find_blocked_git_subcommand("git -C /workspace merge main") == "merge"
+    assert find_blocked_git_subcommand("git add . && git commit -m 'x'") == "commit"
+    assert find_blocked_git_subcommand("git status") is None
+    assert find_blocked_git_subcommand('rg "git commit" src/') is None
+
+    settings = AppSettings(
+        _env_file=None,
+        agent=AgentSettings(),
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        permissions=PermissionsSettings(no_permission=True),
+        harness=HarnessSettings(require_verification=False),
+    )
+    agent = build_agent(settings)
+    step = 0
+
+    def model_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("run_command", {"command": "git commit -m 'bad'"})]
+            )
+        return ModelResponse(parts=[TextPart("left changes unstaged")])
+
+    with agent.override(model=_as_function_model(model_fn)):
+        res = agent.run_sync("Commit changes", usage_limits=build_usage_limits(settings.harness))
+
+    assert res.output == "left changes unstaged"
+    tool_returns = [
+        part
+        for msg in res.all_messages()
+        for part in getattr(msg, "parts", [])
+        if getattr(part, "tool_name", None) == "run_command"
+        and "disabled" in str(getattr(part, "content", ""))
+    ]
+    assert len(tool_returns) == 1
+
+
 def test_default_strict_mode_prompts_for_read_edit_and_command_and_tracks_ref(
     tmp_path: Path,
 ) -> None:
