@@ -356,3 +356,40 @@ async def test_edit_file_recovery_appends_closest_lines_on_mismatch(tmp_path: Pa
     ]
     assert any("Closest lines in demo.py" in str(text) for text in returns)
     assert any("L2:     return 'hello'" in str(text) for text in returns)
+
+
+def test_adaptive_tool_temperature_lowers_temp_on_tool_and_retry_steps() -> None:
+    from pydantic_ai.messages import RetryFeedbackPart, RetryInfo, ToolReturnPart
+
+    from small_coder.small_model import AdaptiveToolTemperature
+
+    cap = AdaptiveToolTemperature(tool_temperature=0.2, default_temperature=0.6)
+    resolve = cap.get_model_settings()
+
+    user_ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[UserPromptPart("hi")])],
+    )
+    assert resolve(user_ctx).get("temperature") == 0.6
+
+    tool_ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[ToolReturnPart("read_file", "ok")])],
+    )
+    assert resolve(tool_ctx).get("temperature") == 0.2
+
+    retry_ctx = RunContext(
+        deps=None,
+        model=TestModel(),
+        usage=RunUsage(),
+        messages=[
+            ModelRequest(
+                parts=[RetryFeedbackPart("bad json", retry=RetryInfo(cause="model_retry"))]
+            )
+        ],
+    )
+    assert resolve(retry_ctx).get("temperature") == 0.2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Any
@@ -18,7 +19,7 @@ from pydantic_ai.messages import (
     ToolCallPart,
     UserPromptPart,
 )
-from pydantic_ai.settings import ThinkingLevel
+from pydantic_ai.settings import ModelSettings, ThinkingLevel
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
 from pydantic_ai_harness.adaptive_reasoning import AdaptiveReasoning
 from pydantic_ai_harness.detect_loops import (
@@ -332,3 +333,25 @@ class SetToolStrict(AbstractCapability[AgentDepsT]):
             replace(tool_def, strict=self.strict) if tool_def.strict is None else tool_def
             for tool_def in tool_defs
         ]
+
+
+@dataclass
+class AdaptiveToolTemperature(AbstractCapability[AgentDepsT]):
+    """Use lower temperature on tool-return and retry steps to reduce JSON/edit errors."""
+
+    tool_temperature: float = 0.2
+    default_temperature: float | None = 0.6
+
+    def get_model_settings(self) -> Callable[[RunContext[AgentDepsT]], ModelSettings]:
+        def resolve(ctx: RunContext[AgentDepsT]) -> ModelSettings:
+            last_req = next(
+                (msg for msg in reversed(ctx.messages) if isinstance(msg, ModelRequest)),
+                None,
+            )
+            in_tool_loop = last_req is not None and any(
+                isinstance(part, BaseToolReturnPart | RetryFeedbackPart) for part in last_req.parts
+            )
+            temp = self.tool_temperature if in_tool_loop else self.default_temperature
+            return ModelSettings() if temp is None else ModelSettings(temperature=temp)
+
+        return resolve
