@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import json
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any
 
 from pydantic_ai import RunContext
@@ -355,3 +359,58 @@ class AdaptiveToolTemperature(AbstractCapability[AgentDepsT]):
             return ModelSettings() if temp is None else ModelSettings(temperature=temp)
 
         return resolve
+
+
+def _check_file_syntax(path: str, text: str) -> str | None:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".py":
+        try:
+            ast.parse(text, filename=path)
+        except SyntaxError as exc:
+            return f"SyntaxError in {path} (line {exc.lineno}, col {exc.offset}): {exc.msg}"
+        return None
+    if suffix == ".json":
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as exc:
+            return f"JSONDecodeError in {path} (line {exc.lineno}, col {exc.colno}): {exc.msg}"
+        return None
+    if suffix == ".toml":
+        try:
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            return f"TOMLDecodeError in {path}: {exc}"
+        return None
+    return None
+
+
+@dataclass
+class ImmediateSyntaxCheck(AbstractCapability[AgentDepsT]):
+    """Run fast in-process syntax validation right after `edit_file` or `write_file`."""
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[AgentDepsT],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        del call
+        if tool_def.name not in ("edit_file", "write_file") or not isinstance(result, str):
+            return result
+        if not ctx.workspace.attached:
+            return result
+        path = args.get("path")
+        if not isinstance(path, str):
+            return result
+        text = ""
+        with contextlib.suppress(Exception):
+            text = await ctx.workspace.read_text(path)
+        if not text:
+            return result
+        err = _check_file_syntax(path, text)
+        if err is None:
+            return result
+        return f"{result}\n[Immediate syntax check failed] {err} — fix this before proceeding."
