@@ -975,3 +975,26 @@ async def test_tui_resume_and_sessions_commands(
         sessions_dir=sessions_dir,
     )
     assert resumed_histories == [1]
+
+
+def test_sandbox_status_rolls_on_single_transcript_line(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
+    before_count = len(tui.transcript.entries)
+    tui._on_sandbox_status("Starting sandbox...")
+    tui._on_sandbox_status("Syncing project files to sandbox...")
+    tui._on_sandbox_status("Synced 42 files to sandbox.")
+    tui._on_sandbox_status("Sandbox ready (42 files synced, dependencies installed).")
+
+    assert len(tui.transcript.entries) == before_count + 1
+    assert (
+        tui.transcript.entries[-1].text
+        == "Sandbox ready (42 files synced, dependencies installed)."
+    )
