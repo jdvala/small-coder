@@ -147,11 +147,23 @@ def format_tool_args(part: ToolCallPart) -> str:
     return compact if len(compact) <= 90 else f"{compact[:87]}..."
 
 
+def format_token_count(tokens: int) -> str:
+    """Format a token count concisely, using `k` units for 1,000+ tokens."""
+    if tokens < 1_000:
+        return str(tokens)
+    if tokens < 100_000:
+        return f"{tokens / 1_000:.1f}".removesuffix(".0") + "k"
+    return f"{round(tokens / 1_000)}k"
+
+
 def format_usage_summary(usage: RunUsage, elapsed_s: float) -> str:
     """Render a compact single-line token, request, and timing summary."""
-    parts = [f"{usage.input_tokens} in", f"{usage.output_tokens} out"]
+    parts = [
+        f"{format_token_count(usage.input_tokens)} in",
+        f"{format_token_count(usage.output_tokens)} out",
+    ]
     if usage.output_reasoning_tokens:
-        parts.append(f"{usage.output_reasoning_tokens} reasoning")
+        parts.append(f"{format_token_count(usage.output_reasoning_tokens)} reasoning")
     if usage.tool_calls:
         parts.append(f"{usage.tool_calls} tools")
     parts.append(f"{usage.requests} req")

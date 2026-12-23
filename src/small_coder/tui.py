@@ -80,7 +80,7 @@ from small_coder.agent import (
     build_workspace_ref_destroyer,
     build_workspace_ref_syncer,
 )
-from small_coder.display import format_tool_args, format_usage_summary
+from small_coder.display import format_token_count, format_tool_args, format_usage_summary
 from small_coder.permissions import (
     ApprovalOutcome,
     ApprovalPromptInfo,
@@ -346,7 +346,7 @@ def format_footer_line(
     cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
     scroll = " · ↑ scrolled" if scrolled else ""
     usage = state.session_usage
-    totals = f"↑{usage.input_tokens} ↓{usage.output_tokens}"
+    totals = f"↑{format_token_count(usage.input_tokens)} ↓{format_token_count(usage.output_tokens)}"
     full = (
         f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
         f"ctx {ctx_pct}% · {totals}{scroll}"

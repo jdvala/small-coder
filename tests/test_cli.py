@@ -161,6 +161,14 @@ def test_format_usage_summary_includes_reasoning_and_speed() -> None:
     assert "1 req" in summary
     assert "25.0 tok/s" in summary
 
+    large = format_usage_summary(
+        RunUsage(input_tokens=23_200, output_tokens=1_500, output_reasoning_tokens=2_000),
+        10.0,
+    )
+    assert "23.2k in" in large
+    assert "1.5k out" in large
+    assert "2k reasoning" in large
+
 
 def test_slash_commands_handle_tools_settings_usage_permissions_and_clear() -> None:
     buf = StringIO()
