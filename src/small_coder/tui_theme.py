@@ -92,6 +92,7 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "transcript.tool.rail": f"bg:default {palette.dim}",
         "transcript.tool.body": f"bg:default {palette.tool_body}",
         "transcript.ok": f"bg:default {palette.ok} bold",
+        "transcript.ok.blink": f"bg:default {palette.ok} bold blink",
         "transcript.error": f"bg:default {palette.error}",
         "transcript.info": f"bg:default {palette.info}",
         "transcript.thinking": f"bg:default {palette.thinking} italic",

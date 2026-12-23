@@ -223,7 +223,7 @@ def _render_tool_call(entry: TranscriptEntry) -> list[StyledLine]:
     return [
         [
             _frag("transcript.dim", "  "),
-            _frag("transcript.tool", "▶ "),
+            _frag("transcript.ok.blink", "● "),
             _frag("transcript.tool", f"Ran {name}"),
         ],
         [
@@ -252,7 +252,7 @@ def _tool_result_detail(entry: TranscriptEntry) -> str:
 
 
 def _render_tool_result(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
-    mark = "✓" if entry.ok else "✗"
+    mark = "●"
     mark_style = "transcript.ok" if entry.ok else "transcript.error"
     name = _tool_display_name(entry.tool_name or entry.title or "tool")
     name_style = "transcript.tool" if entry.ok else "transcript.error"

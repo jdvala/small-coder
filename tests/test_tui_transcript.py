@@ -47,7 +47,7 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript = TranscriptState()
     transcript.add_tool_call("run_command", "pytest -q", call_id="c1")
     running = _plain(transcript.render_lines())
-    assert "▶ Ran Command" in running
+    assert "● Ran Command" in running
     assert "└─ pytest -q · running" in running
 
     transcript.add_tool_result(
@@ -62,9 +62,9 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript.add_diff("app.py", diff)
 
     collapsed = _plain(transcript.render_lines())
-    assert "▶ Ran Command" not in collapsed
+    assert "running" not in collapsed
     assert collapsed == (
-        "  ✓ Ran Command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
+        "  ● Ran Command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
     )
     assert "+new" not in collapsed
 
