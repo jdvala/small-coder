@@ -3,36 +3,45 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>small-coder — Coding Harness for 20B–35B Local Models</title>
+    <title>small-coder — Coding Harness, Tutorials &amp; API Docs</title>
     <meta
       name="description"
-      content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama."
+      content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama. Tutorials, Python API docs, CLI reference, and evals."
     />
   </head>
   <body>
     <center>
-      <table width="860" border="0" cellpadding="8" cellspacing="0">
+      <table width="880" border="0" cellpadding="8" cellspacing="0">
         <tr>
           <td>
             <header>
               <center>
-                <pre aria-hidden="true">╭─╮
+                <table border="0" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td align="left">
+                      <pre aria-hidden="true">╭─╮
 │❯│  small-coder
 ╰─╯</pre>
-                <p><strong>Coding Harness for 20B–35B Local Models</strong></p>
+                    </td>
+                  </tr>
+                </table>
+                <p><strong>Coding Harness for 20B–35B Local Models</strong> · <mark>v0.1.0</mark></p>
                 <nav aria-label="Primary">
-                  <a href="#features">Features</a> ·
                   <a href="#tui">TUI Preview</a> ·
+                  <a href="#tutorials">Tutorials</a> ·
+                  <a href="#features">Features</a> ·
+                  <a href="#api">API Docs</a> ·
+                  <a href="#cli">CLI &amp; Slash</a> ·
                   <a href="#architecture">Architecture</a> ·
                   <a href="#config">Config</a> ·
-                  <a href="#evals">Evals &amp; Inspect</a>
+                  <a href="#evals">Evals</a>
                 </nav>
               </center>
               <hr />
             </header>
 
             <main>
-              <section>
+              <section id="intro">
                 <center>
                   <h1>A focused 4-tool coding harness built for local models.</h1>
                   <p>
@@ -52,6 +61,7 @@
                       Copy
                     </button>
                     <button id="open-shortcuts" type="button">Keyboard Shortcuts</button>
+                    <button id="open-builder" type="button">CLI Command Builder</button>
                   </p>
                 </center>
               </section>
@@ -76,6 +86,66 @@
                 </table>
                 <p align="right">
                   <button id="close-shortcuts" type="button">Close</button>
+                </p>
+              </dialog>
+
+              <dialog id="builder-dialog">
+                <h3>Interactive CLI Command Builder</h3>
+                <form id="cmd-builder">
+                  <table border="0" cellpadding="6" cellspacing="0" width="100%">
+                    <tr>
+                      <td><label for="b-model"><strong>Model</strong></label></td>
+                      <td>
+                        <select id="b-model">
+                          <option value="">Default (ollama:qwen4)</option>
+                          <option value="mlx-community/Qwen4-35B-A3B-4bit">MLX Qwen4-35B-A3B-4bit</option>
+                          <option value="ollama:qwen4">ollama:qwen4</option>
+                          <option value="openrouter:qwen/qwen3-coder">openrouter:qwen/qwen3-coder</option>
+                        </select>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><label for="b-sandbox"><strong>Sandbox</strong></label></td>
+                      <td>
+                        <select id="b-sandbox">
+                          <option value="">Default (local)</option>
+                          <option value="local">local</option>
+                          <option value="apple-container">apple-container</option>
+                          <option value="docker">docker</option>
+                          <option value="boxlite">boxlite</option>
+                          <option value="smol">smol</option>
+                        </select>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><label for="b-mode"><strong>Permissions</strong></label></td>
+                      <td>
+                        <select id="b-mode">
+                          <option value="">Default (read-only + ask)</option>
+                          <option value="read-only">read-only</option>
+                          <option value="auto">auto</option>
+                          <option value="full">full</option>
+                          <option value="yolo">--no-permission (yolo)</option>
+                        </select>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><strong>Flags</strong></td>
+                      <td>
+                        <label><input type="checkbox" id="b-nothink" /> <code>--no-thinking</code></label>
+                        <label><input type="checkbox" id="b-resume" /> <code>--resume</code></label>
+                        <label><input type="checkbox" id="b-debug" /> <code>--debug</code></label>
+                      </td>
+                    </tr>
+                  </table>
+                  <p>
+                    <strong>Generated command:</strong><br />
+                    <kbd><output id="b-output">uv run small-coder</output></kbd>
+                    <button id="b-copy" type="button">Copy</button>
+                  </p>
+                </form>
+                <p align="right">
+                  <button id="close-builder" type="button">Close</button>
                 </p>
               </dialog>
 
@@ -113,10 +183,124 @@ Files already edited: none yet.</pre>
 
               <hr />
 
+              <section id="tutorials">
+                <h2>Developer Tutorials</h2>
+                <p>Step-by-step guides for running local models, extending the capability stack, building sandboxes, and embedding <code>small-coder</code> in Python.</p>
+
+                <details open>
+                  <summary><strong>Tutorial 1 — Run Locally with MLX or Ollama (5 min)</strong></summary>
+                  <ol>
+                    <li>Install dependencies (Python 3.12+ and <code>uv</code>):
+                      <pre><code>uv sync --dev</code></pre>
+                    </li>
+                    <li>Start a local OpenAI-compatible server (for example <code>mlx_lm.server</code> on port <code>8000</code> or <code>ollama serve</code>).</li>
+                    <li>Create <code>small-coder.toml</code> in your project root (or <code>~/.config/small-coder/config.toml</code>) — see <a href="#config">Config</a> below.</li>
+                    <li>Launch the interactive TUI or run a single-shot prompt:
+                      <pre><code># Interactive TUI
+uv run small-coder --config small-coder.mlx.toml
+
+# Single-shot headless prompt
+uv run small-coder --no-permission "Run pytest and fix any failing test"</code></pre>
+                    </li>
+                  </ol>
+                </details>
+
+                <details>
+                  <summary><strong>Tutorial 2 — Write &amp; Register a Custom Capability Plugin</strong></summary>
+                  <p>
+                    To keep small models accurate, plugins should normally add <strong>zero new tools</strong> and hook into
+                    <code>AbstractCapability</code> lifecycle methods (<code>before_model_request</code>, <code>after_tool_call</code>, etc.).
+                    If you intentionally add tools, pass <code>--allow-extra-tools</code> or set <code>[plugins].allow_extra_tools = true</code>.
+                  </p>
+                  <pre><code># my_plugin.py
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import ModelRequest
+
+class ProjectChecklist(AbstractCapability[object]):
+    def __init__(self, note: str = "Run pytest before finishing.") -> None:
+        self.note = note
+
+    async def before_model_request(self, ctx, request_context):
+        request_context.messages.append(
+            ModelRequest.user_text_prompt(f"[Checklist] {self.note}")
+        )
+        return request_context</code></pre>
+                  <p>Register it in <code>small-coder.toml</code> (with optional kwargs) or via Python entry point group <code>small_coder.core.plugins</code>:</p>
+                  <pre><code>[plugins]
+capabilities = [
+  { "my_plugin:ProjectChecklist" = { note = "Always run ruff + pytest." } }
+]</code></pre>
+                </details>
+
+                <details>
+                  <summary><strong>Tutorial 3 — Build the Polyglot Sandbox &amp; Plug In a Custom Backend</strong></summary>
+                  <p>Build the included Python/Rust/Go container image (<code>small-coder-sandbox:latest</code>) defined in <code>src/small_coder/sandbox/Containerfile</code>:</p>
+                  <pre><code>uv run small-coder --build-sandbox
+uv run small-coder --sandbox apple-container --mode auto</code></pre>
+                  <p>Or plug in a custom workspace backend by implementing a capability with <code>tools=[]</code> and passing <code>module:Class</code>:</p>
+                  <pre><code>uv run small-coder --sandbox my_pkg.sandbox:CustomWorkspace</code></pre>
+                  <p>
+                    During sandbox runs, <code>SyncProjectCapability</code> skips <code>.git</code>, <code>.venv</code>, <code>__pycache__</code>, and <code>node_modules</code>,
+                    and <code>sync_back_workspace_files</code> checks SHA-256 base hashes so host edits made mid-session are never silently overwritten.
+                  </p>
+                </details>
+
+                <details>
+                  <summary><strong>Tutorial 4 — Embed small-coder in Python &amp; Run Evals</strong></summary>
+                  <p>Use the top-level <code>small_coder</code> API to embed the full guardrail stack in scripts, benchmarks, or CI bots:</p>
+                  <pre><code>import asyncio
+from pathlib import Path
+from small_coder import build_agent, build_usage_limits, load_settings
+
+async def main() -> None:
+    settings = load_settings(Path("small-coder.mlx.toml"))
+    settings.permissions.no_permission = True
+    agent = build_agent(settings)
+    limits = build_usage_limits(settings.harness)
+    result = await agent.run("Summarize TODOs in src/", usage_limits=limits)
+    print(result.output)
+
+asyncio.run(main())</code></pre>
+                </details>
+
+                <details>
+                  <summary><strong>Tutorial 5 — Debug &amp; Inspect Live Sessions</strong></summary>
+                  <p>Every run writes JSONL events under <code>~/.config/small-coder/run/</code> and opens a read-only <code>0600</code> Unix socket:</p>
+                  <pre><code># Terminal 1: run with debug logging
+uv run small-coder --debug --log-file run.log
+
+# Terminal 2: inspect live state, transcript, history, or trace
+uv run small-coder --inspect state
+uv run small-coder --inspect trace</code></pre>
+                </details>
+              </section>
+
+              <hr />
+
               <section id="features">
                 <h2>Everything Built Into small-coder</h2>
                 <fieldset>
-                  <legend>Filter by category</legend>
+                  <legend>Search &amp; Filter Features</legend>
+                  <p>
+                    <label for="feature-search">Search:</label>
+                    <input
+                      type="search"
+                      id="feature-search"
+                      list="feature-topics"
+                      placeholder="e.g. compaction, thinking, sandbox, guard..."
+                    />
+                    <datalist id="feature-topics">
+                      <option value="ThinkingBudgetDetector"></option>
+                      <option value="RepeatedToolGuard"></option>
+                      <option value="EditFileRecovery"></option>
+                      <option value="ImmediateSyntaxCheck"></option>
+                      <option value="RepoSymbolMap"></option>
+                      <option value="/compact"></option>
+                      <option value="apple-container"></option>
+                      <option value="--inspect"></option>
+                    </datalist>
+                    <small>Showing <output id="feature-count">13</output> of 13 features</small>
+                  </p>
                   <button class="tab" data-filter="all" type="button">All (13)</button>
                   <button class="tab" data-filter="guardrails" type="button">Small-Model Guardrails</button>
                   <button class="tab" data-filter="ui" type="button">TUI &amp; CLI</button>
@@ -205,6 +389,212 @@ Files already edited: none yet.</pre>
 
               <hr />
 
+              <section id="api">
+                <h2>Python API Documentation</h2>
+                <p>Public exports from <code>small_coder</code> and internal extension modules under <code>small_coder.core</code>.</p>
+
+                <details open>
+                  <summary><strong>1. Top-Level Entry Points (<code>small_coder</code>)</strong></summary>
+                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
+                    <thead>
+                      <tr>
+                        <th align="left">Symbol</th>
+                        <th align="left">Signature / Type</th>
+                        <th align="left">Purpose</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>load_settings</code></td>
+                        <td><code>(config_file: Path | None = None, **overrides) -&gt; AppSettings</code></td>
+                        <td>Loads TOML config, <code>SMALL_CODER_*</code> env vars, <code>.env</code>, and explicit overrides.</td>
+                      </tr>
+                      <tr>
+                        <td><code>build_agent</code></td>
+                        <td><code>(settings: AppSettings | None = None, *, model=None, approver=None, on_status=None, on_guard=None, ...) -&gt; Agent</code></td>
+                        <td>Constructs the configured Pydantic AI <code>Agent</code> with the full capability stack.</td>
+                      </tr>
+                      <tr>
+                        <td><code>build_capabilities</code></td>
+                        <td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability]</code></td>
+                        <td>Builds the ordered capability pipeline (workspace, tools, guardrails, plugins).</td>
+                      </tr>
+                      <tr>
+                        <td><code>build_usage_limits</code></td>
+                        <td><code>(settings: HarnessSettings) -&gt; UsageLimits</code></td>
+                        <td>Creates run-level <code>request_limit</code> and <code>tool_calls_limit</code> bounds.</td>
+                      </tr>
+                      <tr>
+                        <td><code>CORE_TOOL_NAMES</code></td>
+                        <td><code>tuple[str, ...]</code></td>
+                        <td><code>("read_file", "write_file", "edit_file", "run_command")</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </details>
+
+                <details>
+                  <summary><strong>2. Settings Models (<code>small_coder.core.settings</code>)</strong></summary>
+                  <p>Precedence (lowest → highest): <code>~/.config/small-coder/config.toml</code> → <code>./small-coder.toml</code> → <code>.env</code> → <code>SMALL_CODER_&lt;SECTION&gt;__&lt;FIELD&gt;</code> env vars → CLI flags.</p>
+                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
+                    <thead>
+                      <tr>
+                        <th align="left">Model</th>
+                        <th align="left">Key Fields &amp; Defaults</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>AgentSettings</code></td>
+                        <td><code>model="ollama:qwen4"</code>, <code>base_url=None</code>, <code>context_window=32768</code>, <code>temperature=0.6</code>, <code>tool_temperature=0.2</code>, <code>max_tokens=4096</code>, <code>thinking="low"</code>, <code>adaptive_reasoning=True</code>, <code>max_thinking_tokens=1000</code>, <code>tool_strict=False</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>HarnessSettings</code></td>
+                        <td><code>request_limit=40</code>, <code>tool_calls_limit=80</code>, <code>max_read_lines=250</code>, <code>max_read_chars=12000</code>, <code>max_command_output_chars=16000</code>, <code>command_timeout=30.0</code>, <code>compact_at_fraction=0.70</code>, <code>compact_target_fraction=0.50</code>, <code>compaction_strategy="clear"</code>, <code>detect_loops=True</code>, <code>repeated_tool_threshold=2</code>, <code>repo_context=True</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>PermissionsSettings</code></td>
+                        <td><code>mode="read-only"</code> (<code>read-only | auto | full</code>), <code>ask_every_tool=True</code>, <code>no_permission=False</code>, <code>allow=[]</code>, <code>ask=[]</code>, <code>deny=[]</code>, <code>protected_paths=[".git/hooks", ".env", ".env.*", "*.pem", "*.key"]</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>SandboxSettings</code></td>
+                        <td><code>backend="local"</code>, <code>working_dir=Path.cwd()</code>, <code>container_working_dir="/workspace"</code>, <code>image="small-coder-sandbox:latest"</code>, <code>allow_internet_access=False</code>, <code>cpus=2</code>, <code>memory="1G"</code>, <code>container_user="1001"</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>PluginSettings</code></td>
+                        <td><code>capabilities=[]</code>, <code>entry_point_group="small_coder.core.plugins"</code>, <code>allow_extra_tools=False</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </details>
+
+                <details>
+                  <summary><strong>3. Small-Model Guardrails (<code>small_coder.core.small_model</code>)</strong></summary>
+                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
+                    <thead>
+                      <tr>
+                        <th align="left">Class / Helper</th>
+                        <th align="left">Hook / Responsibility</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>ThinkingBudgetState</code> &amp; <code>ThinkingActionTracker</code></td>
+                        <td>Tracks unclosed thinking tokens, edited files, and whether the turn was interrupted so the next step forces <code>thinking=False</code> and <code>temp=0</code>.</td>
+                      </tr>
+                      <tr>
+                        <td><code>ThinkingBudgetDetector</code></td>
+                        <td>Subclass of <code>RepetitionDetector</code>; interrupts over-budget reasoning, summarizes into ≤5 points, and injects recovery context.</td>
+                      </tr>
+                      <tr>
+                        <td><code>RepeatedToolGuard</code></td>
+                        <td>Intercepts <code>threshold</code> consecutive identical tool calls (same tool + target), summarizes the last 2 thoughts + 2 tool calls, and blocks repetition until the model changes strategy.</td>
+                      </tr>
+                      <tr>
+                        <td><code>EditFileRecovery</code></td>
+                        <td>Recovers failed <code>edit_file</code> calls via unique stripped-line normalized indentation matching or closest-snippet hints.</td>
+                      </tr>
+                      <tr>
+                        <td><code>ImmediateSyntaxCheck</code></td>
+                        <td>Runs <code>ast.parse</code>, <code>json.loads</code>, or <code>tomllib.loads</code> immediately after <code>edit_file</code> / <code>write_file</code>.</td>
+                      </tr>
+                      <tr>
+                        <td><code>RepoSymbolMap</code></td>
+                        <td>Injects a compact AST symbol map (<code>build_repo_symbol_map</code>) on turn 1 when <code>repo_context=True</code>.</td>
+                      </tr>
+                      <tr>
+                        <td><code>AdaptiveToolTemperature</code>, <code>SetToolStrict</code>, <code>ExhaustedRetryRecovery</code></td>
+                        <td>Adjusts sampling temperature during tool/retry phases, applies OpenAI strict tool schemas, and turns exhausted retries into readable error outputs.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </details>
+
+                <details>
+                  <summary><strong>4. Permissions, Plugins, Sessions &amp; Diagnostics</strong></summary>
+                  <ul>
+                    <li><code>small_coder.core.permissions</code>: <code>build_permissions</code>, <code>RequireToolApproval</code>, <code>PermissionSessionState</code>, <code>make_deferred_approval_handler</code>, <code>make_terminal_approver</code>, <code>build_approval_preview</code>.</li>
+                    <li><code>small_coder.core.plugins</code>: <code>resolve_capability</code>, <code>resolve_workspace</code>, <code>SyncProjectCapability</code>, <code>ReadOnlyWorkspaceCapability</code>, <code>CustomWorkspaceCapability</code>, <code>sync_workspace_files</code>, <code>sync_back_workspace_files</code>.</li>
+                    <li><code>small_coder.core.sessions</code>: <code>save_session</code>, <code>load_session</code>, <code>list_sessions</code>, <code>load_latest_session</code>, <code>delete_session</code>.</li>
+                    <li><code>small_coder.core.diagnostics</code>: <code>TraceRecorder</code>, <code>LiveInspectServer</code>, <code>read_recent_trace</code>, <code>query_live_instance</code>, <code>summarize_history</code>.</li>
+                  </ul>
+                </details>
+
+                <details>
+                  <summary><strong>5. Ordered Capability Pipeline (<code>build_capabilities</code>)</strong></summary>
+                  <ol>
+                    <li>Workspace &amp; Sync: <code>resolve_workspace</code> → <code>SyncProjectCapability</code> (if sandboxed)</li>
+                    <li>Core Tools &amp; Safety: <code>FileSystem</code> (3 tools) → <code>Shell</code> (1 tool) → <code>BlockGitCommitAndMerge</code></li>
+                    <li>Approvals (unless <code>--no-permission</code>): <code>Permissions</code> → <code>RequireToolApproval</code> → <code>HandleDeferredToolCalls</code></li>
+                    <li>Context &amp; Reasoning: <code>RepoContext</code> → <code>RepoSymbolMap</code> → <code>ThinkingActionTracker</code> → <code>build_adaptive_reasoning</code> → <code>AdaptiveToolTemperature</code></li>
+                    <li>Guards &amp; Recovery: <code>build_loop_detector</code> → <code>RepeatedToolGuard</code> → <code>RepairToolArguments</code> → <code>ReportToolErrors</code> → <code>EditFileRecovery</code> → <code>ImmediateSyntaxCheck</code> → <code>ExhaustedRetryRecovery</code></li>
+                    <li>Budgets &amp; Compaction: <code>BoundToolOutputs</code> → compaction → <code>ReportStaleFiles</code> → <code>RequireVerification</code> → <code>PrefixPreservingReportBudget</code> → <code>WrapUpAtLimits</code> → <code>GoalReanchor</code> → <code>RetryOnModelErrors</code> → <code>Caching</code></li>
+                    <li>Extensibility &amp; Invariant: user <code>plugins.capabilities</code> → <code>SetToolStrict</code> → <code>EnforceCoreTools</code></li>
+                  </ol>
+                </details>
+              </section>
+
+              <hr />
+
+              <section id="cli">
+                <h2>CLI Flags &amp; TUI Slash Commands</h2>
+                <details open>
+                  <summary><strong>CLI Flags (<code>small-coder [OPTIONS] [PROMPT...]</code>)</strong></summary>
+                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
+                    <thead>
+                      <tr>
+                        <th align="left">Flag</th>
+                        <th align="left">Description</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr><td><code>--model MODEL</code></td><td>Override model (e.g. <code>ollama:qwen4</code>, <code>openrouter:...</code>).</td></tr>
+                      <tr><td><code>--base-url URL</code></td><td>Override OpenAI-compatible / MLX / Ollama base URL.</td></tr>
+                      <tr><td><code>--sandbox BACKEND</code></td><td><code>local</code>, <code>apple-container</code>, <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or <code>module:Class</code>.</td></tr>
+                      <tr><td><code>--mode MODE</code></td><td>Permission mode: <code>read-only</code>, <code>auto</code>, or <code>full</code>.</td></tr>
+                      <tr><td><code>--no-permission</code></td><td>YOLO mode: skip all permission checks and approval prompts.</td></tr>
+                      <tr><td><code>--config PATH</code></td><td>Load a specific TOML configuration file.</td></tr>
+                      <tr><td><code>--working-dir PATH</code></td><td>Set project working directory.</td></tr>
+                      <tr><td><code>--no-thinking</code></td><td>Disable thinking and adaptive reasoning for fastest responses.</td></tr>
+                      <tr><td><code>--allow-extra-tools</code></td><td>Allow plugin capabilities that register tools beyond the 4-tool core.</td></tr>
+                      <tr><td><code>--resume [ID]</code> / <code>--continue</code></td><td>Resume a saved session (or the latest session when ID is omitted).</td></tr>
+                      <tr><td><code>--sessions-dir PATH</code></td><td>Override session storage directory (default <code>~/.config/small-coder/sessions</code>).</td></tr>
+                      <tr><td><code>--build-sandbox</code></td><td>Build the dedicated Python/Rust/Go sandbox image and exit.</td></tr>
+                      <tr><td><code>--print-config</code></td><td>Print resolved <code>AppSettings</code> as JSON and exit.</td></tr>
+                      <tr><td><code>--debug</code> / <code>--log-file PATH</code></td><td>Enable debug logging to <code>PATH</code> or stderr.</td></tr>
+                      <tr><td><code>--inspect [WHAT]</code></td><td>Query live session or trace as JSON (<code>all | state | transcript | history | trace</code>).</td></tr>
+                    </tbody>
+                  </table>
+                </details>
+
+                <details>
+                  <summary><strong>TUI Slash Commands</strong></summary>
+                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
+                    <thead>
+                      <tr>
+                        <th align="left">Command</th>
+                        <th align="left">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr><td><code>/help</code></td><td>Show commands and keyboard shortcuts.</td></tr>
+                      <tr><td><code>/tools</code></td><td>Show active core and plugin tools.</td></tr>
+                      <tr><td><code>/settings</code></td><td>Show model, sandbox, and permission config.</td></tr>
+                      <tr><td><code>/permissions &lt;strict|read-only|auto|full&gt;</code></td><td>Switch permission mode for this session.</td></tr>
+                      <tr><td><code>/usage</code></td><td>Show cumulative token usage and context %.</td></tr>
+                      <tr><td><code>/compact</code></td><td>Compact conversation history now without orphaning tool-call IDs.</td></tr>
+                      <tr><td><code>/diffs</code></td><td>Show recorded file diffs.</td></tr>
+                      <tr><td><code>/sandbox</code> / <code>/sync-back</code></td><td>Inspect sandbox status or copy changed files from sandbox to host.</td></tr>
+                      <tr><td><code>/expand</code></td><td>Toggle expanded tool output and diffs.</td></tr>
+                      <tr><td><code>/sessions</code> / <code>/resume [id]</code></td><td>List or restore saved sessions.</td></tr>
+                      <tr><td><code>/clear</code> / <code>/new</code> / <code>/exit</code></td><td>Clear history, start a fresh session, or exit.</td></tr>
+                    </tbody>
+                  </table>
+                </details>
+              </section>
+
+              <hr />
+
               <section id="architecture">
                 <h2>Architecture (<code>src/small_coder/</code>)</h2>
                 <dl>
@@ -244,8 +634,14 @@ allow_internet_access = true</code></pre>
               <hr />
 
               <section id="evals">
-                <h2>Benchmark &amp; Inspect Commands</h2>
-                <pre><code># Lightweight local eval suite
+                <h2>Benchmark, Checks &amp; Inspect Commands</h2>
+                <pre><code># Repo quality checks
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run pytest -v
+
+# Lightweight local eval suite
 make eval
 uv run python -m evals.runner --model ollama:qwen4 --output evals/results.json
 
