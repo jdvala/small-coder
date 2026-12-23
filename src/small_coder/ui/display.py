@@ -35,7 +35,7 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
-from small_coder.permissions import ApprovalPromptInfo
+from small_coder.core.permissions import ApprovalPromptInfo
 
 _MAX_HISTORY_RECORDS = 30
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")

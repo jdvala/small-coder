@@ -42,7 +42,7 @@ from pydantic_ai_harness.detect_loops import (
 )
 from pydantic_ai_harness.tool_output_limits import Band, Spill, ToolOutputLimits, Truncate
 
-from small_coder.settings import AgentSettings
+from small_coder.core.settings import AgentSettings
 
 SMALL_MODEL_INSTRUCTIONS = """You are a focused, pragmatic coding agent with 4 tools: \
 `read_file`, `write_file`, `edit_file`, and `run_command`.

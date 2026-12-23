@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from prompt_toolkit.utils import get_cwidth
 
-from small_coder.tui_transcript import (
+from small_coder.ui.tui_transcript import (
     StyledLine,
     TranscriptState,
     wrap_styled_lines,

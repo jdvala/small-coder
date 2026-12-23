@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from small_coder.settings import (
+from small_coder.core.settings import (
     AgentSettings,
     AppSettings,
     HarnessSettings,

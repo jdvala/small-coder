@@ -27,7 +27,6 @@ from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
 from rich.console import Console
 
 from small_coder import __version__
-from small_coder.agent import build_agent, build_usage_limits
 from small_coder.cli import (
     _make_sandbox_status_printer,
     apply_cli_overrides,
@@ -37,7 +36,10 @@ from small_coder.cli import (
     run_repl,
     run_turn,
 )
-from small_coder.display import (
+from small_coder.core.agent import build_agent, build_usage_limits
+from small_coder.core.permissions import ApprovalPromptInfo
+from small_coder.core.settings import AgentSettings, AppSettings, SandboxSettings
+from small_coder.ui.display import (
     DisplayController,
     StreamDisplay,
     TurnTranscriptState,
@@ -47,8 +49,6 @@ from small_coder.display import (
     render_expanded_output,
     render_unified_diff,
 )
-from small_coder.permissions import ApprovalPromptInfo
-from small_coder.settings import AgentSettings, AppSettings, SandboxSettings
 
 
 def test_cli_flags_override_settings(tmp_path: Path) -> None:

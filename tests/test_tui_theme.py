@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from small_coder.tui_theme import DEFAULT_PALETTE, TuiPalette, build_tui_style
+from small_coder.ui.tui_theme import DEFAULT_PALETTE, TuiPalette, build_tui_style
 
 
 def test_default_palette_defines_semantic_colors() -> None:

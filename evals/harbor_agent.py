@@ -27,13 +27,13 @@ from pydantic_ai.workspaces import (
     WorkspaceRef,
 )
 
-from small_coder.agent import (
+from small_coder.core.agent import (
     SMALL_MODEL_INSTRUCTIONS,
     build_capabilities,
     default_agent_retries,
 )
-from small_coder.model import build_model, build_model_settings
-from small_coder.settings import AppSettings, load_settings
+from small_coder.core.model import build_model, build_model_settings
+from small_coder.core.settings import AppSettings, load_settings
 
 if TYPE_CHECKING:
     _HarborBaseAgent = object

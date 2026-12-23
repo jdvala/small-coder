@@ -25,8 +25,8 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.detect_loops import DetectedLoop, StreamSample
 
-from small_coder.settings import AgentSettings
-from small_coder.small_model import (
+from small_coder.core.settings import AgentSettings
+from small_coder.core.small_model import (
     BoundToolOutputs,
     ExhaustedRetryRecovery,
     SetToolStrict,
@@ -236,7 +236,7 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
     from pydantic_ai.messages import SystemPromptPart
     from pydantic_ai_harness.detect_loops import StreamSample
 
-    from small_coder.small_model import AdaptiveToolTemperature, ThinkingActionTracker
+    from small_coder.core.small_model import AdaptiveToolTemperature, ThinkingActionTracker
 
     budget_state = ThinkingBudgetState()
     statuses: list[str] = []
@@ -361,7 +361,7 @@ async def test_edit_file_recovery_appends_closest_lines_on_mismatch(tmp_path: Pa
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai_harness.file_system import FileSystem
 
-    from small_coder.small_model import EditFileRecovery
+    from small_coder.core.small_model import EditFileRecovery
 
     target = tmp_path / "demo.py"
     target.write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
@@ -416,7 +416,7 @@ async def test_edit_file_recovery_applies_unique_indentation_mismatch(tmp_path: 
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai_harness.file_system import FileSystem
 
-    from small_coder.small_model import EditFileRecovery
+    from small_coder.core.small_model import EditFileRecovery
 
     target = tmp_path / "demo.py"
     target.write_text(
@@ -465,7 +465,7 @@ async def test_edit_file_recovery_applies_unique_indentation_mismatch(tmp_path: 
 
 
 def test_edit_file_recovery_skips_ambiguous_normalized_matches() -> None:
-    from small_coder.small_model import _apply_normalized_indent_edit
+    from small_coder.core.small_model import _apply_normalized_indent_edit
 
     text = "def a():\n    x = 1\n\ndef b():\n    x = 1\n"
     assert _apply_normalized_indent_edit(text, "x = 1", "x = 2") is None
@@ -474,7 +474,7 @@ def test_edit_file_recovery_skips_ambiguous_normalized_matches() -> None:
 def test_adaptive_tool_temperature_lowers_temp_on_tool_and_retry_steps() -> None:
     from pydantic_ai.messages import RetryFeedbackPart, RetryInfo, ToolReturnPart
 
-    from small_coder.small_model import AdaptiveToolTemperature
+    from small_coder.core.small_model import AdaptiveToolTemperature
 
     cap = AdaptiveToolTemperature(tool_temperature=0.2, default_temperature=0.6)
     resolve = cap.get_model_settings()
@@ -516,7 +516,7 @@ async def test_immediate_syntax_check_flags_broken_python_and_silent_on_valid(
     from pydantic_ai.models.function import FunctionModel
     from pydantic_ai_harness.file_system import FileSystem
 
-    from small_coder.small_model import ImmediateSyntaxCheck
+    from small_coder.core.small_model import ImmediateSyntaxCheck
 
     agent = Agent(
         TestModel(),
@@ -557,7 +557,7 @@ async def test_immediate_syntax_check_flags_broken_python_and_silent_on_valid(
 
 
 def test_repo_symbol_map_summarizes_symbols_and_skips_ignored(tmp_path: Path) -> None:
-    from small_coder.small_model import RepoSymbolMap, build_repo_symbol_map
+    from small_coder.core.small_model import RepoSymbolMap, build_repo_symbol_map
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "app.py").write_text(
@@ -582,7 +582,7 @@ def test_repo_symbol_map_summarizes_symbols_and_skips_ignored(tmp_path: Path) ->
 async def test_repeated_tool_guard_interrupts_consecutive_identical_calls() -> None:
     from pydantic_ai.messages import ThinkingPart, ToolReturnPart
 
-    from small_coder.small_model import RepeatedToolGuard
+    from small_coder.core.small_model import RepeatedToolGuard
 
     statuses: list[str] = []
     budget_state = ThinkingBudgetState()
@@ -647,7 +647,7 @@ async def test_repeated_tool_guard_interrupts_consecutive_identical_calls() -> N
 
 @pytest.mark.anyio
 async def test_repeated_tool_guard_allows_distinct_spans_and_threshold_zero() -> None:
-    from small_coder.small_model import RepeatedToolGuard
+    from small_coder.core.small_model import RepeatedToolGuard
 
     ctx = _dummy_ctx()
     guard = RepeatedToolGuard(threshold=2)

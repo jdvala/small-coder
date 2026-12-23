@@ -16,10 +16,10 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.permissions import PermissionDecision, PermissionRequest
 
-from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
-from small_coder.permissions import ApprovalOutcome, ApprovalPromptInfo
-from small_coder.plugins import PluginError
-from small_coder.settings import (
+from small_coder.core.agent import CORE_TOOL_NAMES, build_agent, build_usage_limits
+from small_coder.core.permissions import ApprovalOutcome, ApprovalPromptInfo
+from small_coder.core.plugins import PluginError
+from small_coder.core.settings import (
     AgentSettings,
     AppSettings,
     HarnessSettings,
@@ -271,7 +271,7 @@ def test_no_permission_yolo_mode_skips_all_approval_checks(tmp_path: Path) -> No
 
 
 def test_git_commit_and_merge_are_blocked_even_in_yolo_mode(tmp_path: Path) -> None:
-    from small_coder.agent import find_blocked_git_subcommand
+    from small_coder.core.agent import find_blocked_git_subcommand
 
     assert find_blocked_git_subcommand("git commit -m 'msg'") == "commit"
     assert find_blocked_git_subcommand("git -C /workspace merge main") == "merge"
@@ -320,7 +320,7 @@ async def test_prefix_preserving_budget_and_reminders_skip_early_requests(tmp_pa
     from pydantic_ai.usage import RunUsage, UsageLimits
     from pydantic_ai_harness.system_reminders import GoalReanchor
 
-    from small_coder.agent import PeriodicSystemReminders, PrefixPreservingReportBudget
+    from small_coder.core.agent import PeriodicSystemReminders, PrefixPreservingReportBudget
 
     limits = UsageLimits(request_limit=10, tool_calls_limit=20)
     budget = PrefixPreservingReportBudget(request_limit=10, tool_calls_limit=20, low_threshold=3)
@@ -520,7 +520,7 @@ def test_compact_history_shrinks_older_messages(tmp_path: Path) -> None:
     """Test that compact_history reduces message count while preserving recent turns."""
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
-    from small_coder.agent import compact_history
+    from small_coder.core.agent import compact_history
 
     # Create a long history
     messages: list[ModelMessage] = []
@@ -546,7 +546,7 @@ def test_compact_history_preserves_recent_turns(tmp_path: Path) -> None:
     """Test that compact_history keeps the most recent messages intact."""
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
-    from small_coder.agent import compact_history
+    from small_coder.core.agent import compact_history
 
     # Create a history with 15 messages
     messages: list[ModelMessage] = []
@@ -579,7 +579,7 @@ def test_compact_history_avoids_orphaned_tool_returns(tmp_path: Path) -> None:
         UserPromptPart,
     )
 
-    from small_coder.agent import compact_history
+    from small_coder.core.agent import compact_history
 
     messages: list[ModelMessage] = [
         ModelRequest(parts=[UserPromptPart("Turn 1")]),
@@ -611,7 +611,7 @@ def test_compact_history_clears_old_tool_results_within_single_turn(tmp_path: Pa
         UserPromptPart,
     )
 
-    from small_coder.agent import compact_history
+    from small_coder.core.agent import compact_history
 
     messages: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart("Single long turn")])]
     for i in range(5):

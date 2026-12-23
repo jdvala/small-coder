@@ -49,8 +49,8 @@ from pydantic_ai_harness.system_reminders import GoalReanchor, SystemReminders
 from pydantic_ai_harness.tool_budgets import ToolBudgets
 from pydantic_ai_harness.wrap_up_at_limits import WrapUpAtLimits
 
-from small_coder.model import build_model, build_model_settings
-from small_coder.permissions import (
+from small_coder.core.model import build_model, build_model_settings
+from small_coder.core.permissions import (
     AnyApprover,
     PermissionSessionState,
     RequireToolApproval,
@@ -58,7 +58,7 @@ from small_coder.permissions import (
     make_deferred_approval_handler,
     make_terminal_approver,
 )
-from small_coder.plugins import (
+from small_coder.core.plugins import (
     PluginError,
     SyncProjectCapability,
     destroy_workspace_ref,
@@ -68,8 +68,8 @@ from small_coder.plugins import (
     resolve_workspace,
     sync_back_workspace_ref,
 )
-from small_coder.settings import AppSettings, HarnessSettings, SandboxSettings
-from small_coder.small_model import (
+from small_coder.core.settings import AppSettings, HarnessSettings, SandboxSettings
+from small_coder.core.small_model import (
     SMALL_MODEL_INSTRUCTIONS,
     AdaptiveToolTemperature,
     EditFileRecovery,

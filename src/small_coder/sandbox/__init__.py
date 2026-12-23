@@ -7,8 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from small_coder.plugins import PluginError
-from small_coder.settings import DEFAULT_SANDBOX_IMAGE
+from small_coder.core.plugins import PluginError
+from small_coder.core.settings import DEFAULT_SANDBOX_IMAGE
 
 CONTAINERFILE_PATH = Path(__file__).with_name("Containerfile")
 

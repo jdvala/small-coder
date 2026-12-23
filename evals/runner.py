@@ -19,8 +19,8 @@ from rich.console import Console
 from rich.table import Table
 
 from evals.tasks import EVAL_TASKS, EvalTask
-from small_coder.agent import build_agent
-from small_coder.settings import AppSettings, load_settings
+from small_coder.core.agent import build_agent
+from small_coder.core.settings import AppSettings, load_settings
 
 
 @dataclass(frozen=True)
