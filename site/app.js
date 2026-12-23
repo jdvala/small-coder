@@ -14,6 +14,14 @@ document.querySelectorAll(".copy-btn").forEach((btn) => {
   });
 });
 
+const dialog = document.getElementById("shortcuts-dialog");
+const openBtn = document.getElementById("open-shortcuts");
+const closeBtn = document.getElementById("close-shortcuts");
+if (dialog && openBtn && closeBtn) {
+  openBtn.addEventListener("click", () => dialog.showModal());
+  closeBtn.addEventListener("click", () => dialog.close());
+}
+
 const tabs = document.querySelectorAll(".tab");
 const cards = document.querySelectorAll("#feature-cards .card");
 tabs.forEach((tab) => {
