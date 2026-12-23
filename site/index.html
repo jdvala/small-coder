@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>small-coder — Coding Harness for 20B–35B Local Models</title>
+    <meta
+      name="description"
+      content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama."
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#features">Skip to features</a>
+
+    <header class="site-header">
+      <div class="container nav-row">
+        <div class="brand">
+          <pre class="emblem" aria-hidden="true">╭─╮
+│❯│
+╰─╯</pre>
+          <div>
+            <span class="brand-name">small-coder</span>
+            <span class="brand-sub">Coding Harness for Small Models</span>
+          </div>
+        </div>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#tui">TUI</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#config">Config</a>
+          <a href="#evals">Evals</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">pydantic-ai · pydantic-ai-harness · apple-container</p>
+            <h1>A focused 4-tool coding harness built for 20B–35B local models.</h1>
+            <p class="lead">
+              Smaller local models on MLX and Ollama get stuck in thinking loops, miss
+              indentation in edits, and overflow context. <strong>small-coder</strong> fixes
+              all of that with zero-tool capabilities—keeping only
+              <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, and
+              <code>run_command</code>.
+            </p>
+            <div class="hero-actions">
+              <div class="cmd-box">
+                <code>uv sync --dev &amp;&amp; uv run small-coder</code>
+                <button class="copy-btn" data-copy="uv sync --dev && uv run small-coder" type="button">
+                  Copy
+                </button>
+              </div>
+              <a class="btn-secondary" href="#features">Explore all features</a>
+            </div>
+            <ul class="pill-row">
+              <li>4-tool invariant</li>
+              <li>Token-based thinking budget</li>
+              <li>Repeated-tool circuit breaker</li>
+              <li>Apple Container &amp; Docker sandboxes</li>
+              <li>Terminal-Bench + local evals</li>
+            </ul>
+          </div>
+
+          <aside class="tui-mock" id="tui" aria-label="Interactive TUI preview">
+            <div class="tui-titlebar">
+              <span>small-coder · mlx-community/Qwen4-35B-A3B-4bit</span>
+              <span class="tui-badge">yolo · apple-container</span>
+            </div>
+            <div class="tui-body">
+              <div class="tui-notice dim">• Sandbox ready (153 files synced, dependencies installed).</div>
+              <div class="tui-user">Fix pagination off-by-one and run pytest</div>
+              <button class="tui-guard" id="demo-guard" type="button" aria-expanded="false">
+                <span>↻ Thinking interrupted — switched to thinking=off, temp=0</span>
+                <span class="muted">(click for details)</span>
+              </button>
+              <div class="tui-guard-body" id="demo-guard-body" hidden>
+                <div>│ <strong>What were you thinking before you were interrupted:</strong></div>
+                <div>│ - Paginator slices <code>page * page_size</code> instead of <code>(page - 1)</code>.</div>
+                <div>│ - Next: patch <code>paginator.py</code> and run <code>pytest -q</code>.</div>
+                <div>│ <strong>Files already edited:</strong> none yet.</div>
+              </div>
+              <div class="tui-tool">
+                <span class="dot-ok">●</span> <span class="tool-name">Ran edit_file</span>
+                <div class="tool-rail">└─ paginator.py · matched with normalized indentation</div>
+              </div>
+              <div class="tui-tool">
+                <span class="dot-ok">●</span> <span class="tool-name">Ran Command</span>
+                <div class="tool-rail">└─ pytest -q · exit 0 · 2 lines</div>
+              </div>
+              <div class="tui-assistant">
+                Fixed 1-indexed slicing in <code>paginator.py</code> and verified all tests pass.
+              </div>
+            </div>
+            <div class="tui-footer">
+              <span>small-coder · Qwen4-35B-A3B-4bit · ctx 14% · ↑23.4k ↓1.2k</span>
+              <span class="muted">Enter send · Ctrl+O expand · Ctrl+T thinking · Ctrl+P safeguards</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-head">
+            <h2>Everything Built Into small-coder</h2>
+            <div class="tabs" role="tablist" aria-label="Feature categories">
+              <button class="tab active" data-filter="all" type="button">All</button>
+              <button class="tab" data-filter="guardrails" type="button">Small-Model Guardrails</button>
+              <button class="tab" data-filter="ui" type="button">TUI &amp; CLI</button>
+              <button class="tab" data-filter="sandbox" type="button">Sandboxes</button>
+              <button class="tab" data-filter="evals" type="button">Evals &amp; Diagnostics</button>
+            </div>
+          </div>
+
+          <div class="card-grid" id="feature-cards">
+            <article class="card" data-category="guardrails">
+              <h3>Strict 4-Tool Core</h3>
+              <p>
+                Exposes only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>,
+                and <code>run_command</code>. All safeguards run as zero-tool capabilities so small
+                models never pick between overlapping tools.
+              </p>
+            </article>
+
+            <article class="card" data-category="guardrails">
+              <h3>Token Thinking Budget &amp; Summary Recovery</h3>
+              <p>
+                <code>ThinkingBudgetDetector</code> bounds reasoning in tokens (<code>max_thinking_tokens</code>,
+                with automatic legacy <code>max_thinking_chars</code> migration), summarizes cut-off
+                thoughts into ≤5 bullets, lists edited files/actions, and retries with <code>thinking=False</code>.
+              </p>
+            </article>
+
+            <article class="card" data-category="guardrails">
+              <h3>Repeated Tool Guard + DetectLoops</h3>
+              <p>
+                <code>RepeatedToolGuard</code> (<code>repeated_tool_threshold = 2</code>) catches
+                consecutive identical calls before execution, summarizes the last 2 thoughts and 2
+                tool results, and keeps blocking until the model pivots—paired with <code>DetectLoops</code>
+                for alternating/text loops.
+              </p>
+            </article>
+
+            <article class="card" data-category="guardrails">
+              <h3>Indentation-Tolerant Edit Recovery</h3>
+              <p>
+                When <code>edit_file</code> fails on whitespace, <code>EditFileRecovery</code>
+                auto-applies unique stripped-line matches while preserving relative indentation—or
+                returns the closest matching lines when content differs.
+              </p>
+            </article>
+
+            <article class="card" data-category="guardrails">
+              <h3>Immediate Syntax Check &amp; Repo Symbol Map</h3>
+              <p>
+                <code>ImmediateSyntaxCheck</code> validates <code>.py</code>, <code>.json</code>, and
+                <code>.toml</code> immediately after writes/edits. <code>RepoSymbolMap</code> injects
+                a compact turn-1 outline of Python classes, functions, and line ranges.
+              </p>
+            </article>
+
+            <article class="card" data-category="guardrails">
+              <h3>Adaptive Temperature &amp; Retry Resilience</h3>
+              <p>
+                <code>AdaptiveToolTemperature</code> lowers temperature on tool/retry steps
+                (<code>0.6 → 0.2</code>), <code>RepairToolArguments</code> repairs broken JSON,
+                <code>SetToolStrict</code> enables constrained schemas, and
+                <code>ExhaustedRetryRecovery</code> prevents crashes on repeated tool failures.
+              </p>
+            </article>
+
+            <article class="card" data-category="ui">
+              <h3>Full-Screen Pi-Inspired TUI</h3>
+              <p>
+                Flat warm-graphite interface with markdown rendering, mouse wheel scrollback, drag
+                selection copy, auto-expanding 15-line editor, <code>@</code> fuzzy file completion,
+                and clickable thinking/tool/guard entries.
+              </p>
+            </article>
+
+            <article class="card" data-category="ui">
+              <h3>Smart /compact &amp; Accurate Context %</h3>
+              <p>
+                <code>/compact</code> clears older tool-result payloads even within a single long turn
+                while keeping tool-call pairs valid. Footer <code>ctx %</code> tracks the latest
+                request's context size and formats counts in <code>k</code> units.
+              </p>
+            </article>
+
+            <article class="card" data-category="ui">
+              <h3>Rolling Status &amp; Guard Details</h3>
+              <p>
+                Sandbox startup rolls on a single transcript line ending in a compact summary. Guard
+                triggers update in place and expand on click to show what triggered and what was
+                summarized.
+              </p>
+            </article>
+
+            <article class="card" data-category="sandbox">
+              <h3>Polyglot Sandboxes &amp; Dedicated Image</h3>
+              <p>
+                Swap seamlessly between <code>local</code>, <code>apple-container</code>,
+                <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or custom
+                <code>module:Class</code> backends. Build the dedicated Python/Rust/Go image via
+                <code>small-coder --build-sandbox</code>.
+              </p>
+            </article>
+
+            <article class="card" data-category="sandbox">
+              <h3>Conflict-Safe Sync-Back &amp; Git Guard</h3>
+              <p>
+                Unmounted containers skip cache directories (<code>.git</code>, <code>.venv</code>,
+                <code>__pycache__</code>, <code>node_modules</code>), record SHA-256 base hashes on
+                sync-in so mid-session host edits aren't clobbered, and block <code>git commit</code>/<code>merge</code>.
+              </p>
+            </article>
+
+            <article class="card" data-category="evals">
+              <h3>Local Eval Suite &amp; Terminal-Bench</h3>
+              <p>
+                Run 6 self-contained pytest-verified tasks with <code>make eval</code>, or benchmark
+                on Terminal-Bench 2.0 via <code>evals.harbor_agent:SmallCoderHarborAgent</code>
+                driving Docker containers from your local MLX/Ollama server.
+              </p>
+            </article>
+
+            <article class="card" data-category="evals">
+              <h3>Live JSONL Trace &amp; --inspect Socket</h3>
+              <p>
+                Every TUI session writes live JSONL events to <code>~/.config/small-coder/run/</code>
+                and serves a read-only <code>0600</code> Unix socket. Query running state anytime with
+                <code>small-coder --inspect</code>, or enable <code>--log-file</code> / <code>--debug</code>.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section alt" id="architecture">
+        <div class="container">
+          <h2>Clean Core / UI Separation</h2>
+          <p class="section-lead">
+            Logic and terminal presentation are split into focused packages under <code>src/small_coder/</code>:
+          </p>
+          <div class="arch-grid">
+            <div class="arch-box">
+              <h3><code>core/</code> — Harness Logic</h3>
+              <ul>
+                <li><code>agent.py</code> — 4-tool agent, capability stack, <code>compact_history</code></li>
+                <li><code>small_model.py</code> — Thinking budget, <code>RepeatedToolGuard</code>, edit &amp; syntax recovery</li>
+                <li><code>model.py</code> — Ollama, MLX/OpenAI-compatible, and cloud model builders</li>
+                <li><code>permissions.py</code> — Strict/auto/full/yolo rules and target scopes</li>
+                <li><code>plugins.py</code> — Workspace loaders, cache-filtered sync-in, conflict-safe sync-back</li>
+                <li><code>settings.py</code>, <code>sessions.py</code>, <code>diagnostics.py</code></li>
+              </ul>
+            </div>
+            <div class="arch-box">
+              <h3><code>ui/</code> — Frontend TUI &amp; Display</h3>
+              <ul>
+                <li><code>tui.py</code> — Full-screen prompt-toolkit app, slash commands, <code>@</code> files, approvals</li>
+                <li><code>tui_transcript.py</code> — Markdown, wrapping, and click-to-expand entries</li>
+                <li><code>tui_theme.py</code> — Warm-graphite palette and style rules</li>
+                <li><code>display.py</code> — Headless Rich streaming display and <code>k</code> token formatting</li>
+              </ul>
+            </div>
+            <div class="arch-box">
+              <h3><code>sandbox/</code> &amp; <code>evals/</code></h3>
+              <ul>
+                <li><code>sandbox/Containerfile</code> — Dedicated Python/Rust/Go image</li>
+                <li><code>sandbox/__init__.py</code> — Image builder &amp; missing-image hints</li>
+                <li><code>evals/runner.py</code> — Local pytest-verified benchmark runner</li>
+                <li><code>evals/harbor_agent.py</code> — Terminal-Bench 2.0 Harbor adapter</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="config">
+        <div class="container two-col">
+          <div>
+            <h2>Recommended MLX / Local Config</h2>
+            <p class="section-lead">
+              Drop a <code>small-coder.toml</code> (or <code>small-coder.mlx.toml</code>) in your
+              project root, or override any setting via <code>SMALL_CODER_*</code> env vars and CLI flags.
+            </p>
+            <pre class="code-block"><code>[agent]
+model = "mlx-community/Qwen4-35B-A3B-4bit"
+base_url = "http://127.0.0.1:8000/v1"
+context_window = 131072
+max_tokens = 16384
+supports_thinking = true
+routine_thinking = "low"
+max_thinking_tokens = 8000
+
+[harness]
+detect_loops = true
+repeated_tool_threshold = 2
+repo_context = true
+
+[sandbox]
+backend = "apple-container"
+image = "small-coder-sandbox:latest"
+allow_internet_access = true</code></pre>
+          </div>
+
+          <div id="evals">
+            <h2>Benchmark &amp; Inspect Commands</h2>
+            <p class="section-lead">Measure real model + harness performance and inspect live runs:</p>
+            <pre class="code-block"><code># Lightweight local eval suite
+make eval
+uv run python -m evals.runner --model ollama:qwen4 --output evals/results.json
+
+# Terminal-Bench 2.0 via Harbor
+PYTHONPATH=. SMALL_CODER_CONFIG=small-coder.mlx.toml \
+  uv run --with harbor harbor run \
+  --dataset terminal-bench@2.0 --n-tasks 5 \
+  --agent evals.harbor_agent:SmallCoderHarborAgent \
+  --n-concurrent 1 --jobs-dir jobs/small-coder
+
+# Inspect a live TUI session or latest trace
+uv run small-coder --inspect state
+uv run small-coder --inspect trace</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-row">
+        <span>small-coder · Built with pydantic-ai &amp; pydantic-ai-harness</span>
+        <span>MIT / Local-first coding agent harness</span>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>
