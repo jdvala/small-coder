@@ -90,6 +90,13 @@ def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
     assert meta == format_footer_line(state, width=120)
     assert "Enter send" in hint
 
+    k_state = SessionStatusState(
+        settings=settings,
+        session_usage=RunUsage(input_tokens=23_450, output_tokens=1_200),
+        last_context_tokens=4096,
+    )
+    assert "↑23.4k ↓1.2k" in format_footer_line(k_state, width=120)
+
     state.last_turn_summary = "1943 in · 42 out · 1 req · 9.0s (4.7 tok/s)"
     _, usage = format_footer_lines(state, width=120)
     assert usage.strip() == state.last_turn_summary
@@ -358,7 +365,7 @@ async def test_turn_usage_is_rendered_in_footer_not_transcript(tmp_path: Path) -
     tui._busy = True
     await tui._run_turn("summarize the repo")
 
-    assert tui.status.last_turn_summary.startswith("1943 in · 42 out · 25 reasoning · 1 req")
+    assert tui.status.last_turn_summary.startswith("1.9k in · 42 out · 25 reasoning · 1 req")
     assert all(entry.kind != "meta" for entry in tui.transcript.entries)
     assert tui.status.session_usage.input_tokens == 1943
     assert tui.status.session_usage.output_tokens == 42
