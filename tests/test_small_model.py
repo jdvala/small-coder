@@ -636,9 +636,13 @@ async def test_repeated_tool_guard_interrupts_consecutive_identical_calls() -> N
     assert "## Last 2 tool calls & results" in msg
     assert "read_file (a.py)" in msg
     assert budget_state.suppress_next_thinking is True
-    assert budget_state.force_zero_temperature is True
+    assert budget_state.force_zero_temperature is False
     assert len(statuses) == 2
     assert "Repeated read_file (a.py)" in statuses[0]
+
+    # Immediate 3rd identical call is STILL blocked (does not reset streak to 1)
+    with pytest.raises(ModelRetry):
+        await guard.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
 
 
 @pytest.mark.anyio

@@ -254,8 +254,7 @@ class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
         if self._streak < self.threshold:
             return args
 
-        self._streak = 0
-        self._last_key = None
+        self._streak = self.threshold
         label = _tool_target_label(tool_def.name, args)
         if self.on_status is not None:
             self.on_status(f"Repeated {label} detected — summarizing last steps...")
@@ -264,7 +263,7 @@ class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
         summary = await _summarize_repeated_tool_context(ctx, thinking_blocks, recent_calls)
         if self.budget_state is not None:
             self.budget_state.suppress_next_thinking = True
-            self.budget_state.force_zero_temperature = True
+            self.budget_state.force_zero_temperature = False
 
         calls_block = (
             "\n".join(f"{idx}. {item}" for idx, item in enumerate(recent_calls, 1))
@@ -275,15 +274,15 @@ class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
             f"Triggered after {self.threshold} consecutive `{label}` calls.\n\n"
             f"Recent thinking summary:\n{summary}\n\n"
             f"Last tool calls:\n{calls_block}\n\n"
-            "Action: Switched to thinking=off, temperature=0.0 for pivot."
+            "Action: Switched to thinking=off to pivot."
         )
         if self.on_guard is not None:
             self.on_guard(
-                f"Repeated {label} — summarized last 2 steps, pivoting at temp=0",
+                f"Repeated {label} — summarized last 2 steps, pivoting",
                 details,
             )
         elif self.on_status is not None:
-            self.on_status(f"Repeated {label} — pivoting at temp=0")
+            self.on_status(f"Repeated {label} — pivoting")
         raise ModelRetry(
             "## Repeated action detected\n"
             f"You called `{label}` {self.threshold} times in a row without making progress.\n\n"
