@@ -276,6 +276,77 @@ async def test_sync_workspace_files_copies_all_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
+async def test_sync_workspace_files_skips_cache_dirs_when_skip_venv(tmp_path: Path) -> None:
+    src = tmp_path / "src_repo"
+    dst = tmp_path / "dst_repo"
+    src.mkdir()
+    dst.mkdir()
+    (src / "app.py").write_text("print('ok')\n", encoding="utf-8")
+    (src / ".git").mkdir()
+    (src / ".git" / "config").write_text("git\n", encoding="utf-8")
+    (src / "__pycache__").mkdir()
+    (src / "__pycache__" / "app.cpython-312.pyc").write_bytes(b"\x00\x01")
+    (src / "node_modules").mkdir()
+    (src / "node_modules" / "pkg.js").write_text("module.exports = {}\n", encoding="utf-8")
+
+    dst_cap = resolve_workspace(SandboxSettings(backend="local", working_dir=dst))
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    resolved = dst_cap.get_workspace(ctx, ref=None)
+    assert resolved is not None
+    ws = resolved if isinstance(resolved, Workspace) else Workspace(resolved)
+
+    copied = await sync_workspace_files(ws, src, skip_venv=True)
+    assert copied == 1
+    assert (dst / "app.py").read_text(encoding="utf-8") == "print('ok')\n"
+    assert not (dst / ".git").exists()
+    assert not (dst / "__pycache__").exists()
+    assert not (dst / "node_modules").exists()
+
+
+@pytest.mark.anyio
+async def test_sync_back_workspace_files_skips_host_modified_conflicts(tmp_path: Path) -> None:
+    import io
+    import tarfile
+
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "app.py").write_text("host-edit\n")
+    (host / "clean.py").write_text("old\n")
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        entries = {"app.py": b"container\n", "clean.py": b"new\n"}
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    archive_bytes = buf.getvalue()
+
+    class FakeWorkspace:
+        read_only = False
+
+        async def run(self, command: str, **kwargs: Any) -> Any:
+            _ = kwargs
+            return type("Res", (), {"exit_code": 0, "stderr": ""})()
+
+        async def read_bytes(self, path: str) -> bytes:
+            _ = path
+            return archive_bytes
+
+    # base_hashes records the host state at sync-in time: "app.py" was "old\n" then.
+    import hashlib
+
+    base_hashes = {"app.py": hashlib.sha256(b"old\n").hexdigest()}
+    with pytest.warns(UserWarning, match="host file was modified"):
+        changed = await sync_back_workspace_files(
+            cast(Any, FakeWorkspace()), host, base_hashes=base_hashes
+        )
+    assert changed == ["clean.py"]
+    assert (host / "app.py").read_text() == "host-edit\n"
+    assert (host / "clean.py").read_text() == "new\n"
+
+
+@pytest.mark.anyio
 async def test_sync_project_capability_skips_venv_on_darwin_and_runs_uv_sync_when_online(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
