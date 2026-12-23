@@ -1052,6 +1052,10 @@ def test_guard_notice_rolls_updates_and_expands_details_on_click(tmp_path: Path)
     assert "Bullet 1" in expanded
     assert "Bullet 2" in expanded
 
+    # A second guard in the same turn gets its own transcript entry
+    tui._on_guard_event("Repeated read_file (a.py) — pivoting", "Details 2")
+    assert len(tui.transcript.entries) == before + 2
+
 
 def test_current_context_tokens_uses_last_response_not_cumulative_sum() -> None:
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart

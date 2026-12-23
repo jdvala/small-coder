@@ -1080,6 +1080,7 @@ class FullScreenTUI:
         self._should_exit = False
         self._sandbox_notice: TranscriptEntry | None = None
         self._guard_notice: TranscriptEntry | None = None
+        self._guard_reported_this_step = False
         self._show_safeguards = False
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
@@ -1719,6 +1720,7 @@ class FullScreenTUI:
         self.status.live_status = ""
         self._sandbox_notice = None
         self._guard_notice = None
+        self._guard_reported_this_step = False
         self._stop_spinner()
         self._turn_task = None
         self._current_token = None
@@ -1803,16 +1805,23 @@ class FullScreenTUI:
 
     def _on_live_status(self, message: str) -> None:
         self.status.live_status = message
+        self._guard_reported_this_step = True
         self._upsert_guard_notice(message)
         self._refresh()
 
     def _on_guard_event(self, summary: str, details: str) -> None:
         self._trace.record("guard", summary=summary, details=details[:400])
         self.status.live_status = summary
+        self._guard_reported_this_step = True
         self._upsert_guard_notice(summary, details)
+        # Seal this guard notice so any subsequent guard in the same turn gets its own line.
+        self._guard_notice = None
         self._refresh()
 
     def _on_stream_rejected(self) -> None:
+        if self._guard_reported_this_step:
+            self._guard_reported_this_step = False
+            return
         if self._guard_notice is None or self._guard_notice not in self.transcript.entries:
             self._upsert_guard_notice("Guard triggered — retrying...")
 
@@ -2025,6 +2034,7 @@ class FullScreenTUI:
         self.status.live_status = ""
         self._sandbox_notice = None
         self._guard_notice = None
+        self._guard_reported_this_step = False
         self.remembered.clear()
         self.permission_state.remembered_targets.clear()
         self.permission_state.allowed_exact_calls.clear()
