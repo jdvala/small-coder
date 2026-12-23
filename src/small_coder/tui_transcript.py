@@ -329,7 +329,7 @@ def _render_diff(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
     return lines
 
 
-def _render_notice(entry: TranscriptEntry) -> list[StyledLine]:
+def _render_notice(entry: TranscriptEntry, *, expanded: bool = False) -> list[StyledLine]:
     tones = {
         "error": ("transcript.error", "✗"),
         "ok": ("transcript.ok", "✓"),
@@ -337,10 +337,29 @@ def _render_notice(entry: TranscriptEntry) -> list[StyledLine]:
         "dim": ("transcript.faint", "•"),
     }
     style, mark = tones.get(entry.tone, tones["info"])
+    if entry.body:
+        mark = "▾" if expanded else "↻"
     lines: list[StyledLine] = []
-    for index, line in enumerate(_split_text_lines(entry.text)):
+    text_lines = _split_text_lines(entry.text)
+    for index, line in enumerate(text_lines):
         prefix = f"  {mark} " if index == 0 else "    "
-        lines.append([_frag(style, prefix), _frag(style, line)])
+        suffix = (
+            " (click for details)"
+            if entry.body and not expanded and index == len(text_lines) - 1
+            else ""
+        )
+        frags = [_frag(style, prefix), _frag(style, line)]
+        if suffix:
+            frags.append(_frag("transcript.faint", suffix))
+        lines.append(frags)
+    if expanded and entry.body:
+        for body_line in _body_lines(entry.body.rstrip("\n"), _MAX_EXPANDED_LINES):
+            lines.append(
+                [
+                    _frag("transcript.tool.rail", "    │ "),
+                    _frag("transcript.tool.body", body_line),
+                ]
+            )
     return lines
 
 
@@ -489,12 +508,16 @@ class TranscriptState:
         return self.show_thinking
 
     def _is_expanded(self, entry: TranscriptEntry) -> bool:
+        if entry.kind == "notice":
+            return False if entry.expanded is None else entry.expanded
         default = self.show_thinking if entry.kind == "thinking" else self.show_tool_outputs
         return default if entry.expanded is None else entry.expanded
 
     def _click_target(self, index: int) -> TranscriptEntry | None:
         entry = self.entries[index]
         if entry.kind in ("thinking", "tool_result", "diff"):
+            return entry
+        if entry.kind == "notice" and entry.body:
             return entry
         if entry.kind != "tool_call":
             return None
@@ -533,7 +556,7 @@ class TranscriptState:
         if entry.kind == "diff":
             return _render_diff(entry, expanded=expanded)
         if entry.kind == "notice":
-            return _render_notice(entry)
+            return _render_notice(entry, expanded=expanded)
         return _render_meta(entry)
 
     def render_lines_with_sources(self) -> list[tuple[int | None, StyledLine]]:

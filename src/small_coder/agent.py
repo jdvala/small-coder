@@ -347,6 +347,7 @@ def build_capabilities(
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
     on_sandbox_status: Callable[[str], None] | None = None,
     on_status: Callable[[str], None] | None = None,
+    on_guard: Callable[[str, str], None] | None = None,
     synced_refs: MutableSet[str] | None = None,
 ) -> list[AbstractCapability[Any]]:
     """Build the ordered capability stack for the coding agent."""
@@ -444,6 +445,7 @@ def build_capabilities(
                 settings.agent.max_thinking_tokens,
                 budget_state=budget_state,
                 on_status=effective_status,
+                on_guard=on_guard,
             )
         )
     if harness.repeated_tool_threshold > 0:
@@ -452,6 +454,7 @@ def build_capabilities(
                 threshold=harness.repeated_tool_threshold,
                 budget_state=budget_state,
                 on_status=effective_status,
+                on_guard=on_guard,
             )
         )
     if harness.repair_tool_arguments:
@@ -544,6 +547,7 @@ def build_agent(
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
     on_sandbox_status: Callable[[str], None] | None = None,
     on_status: Callable[[str], None] | None = None,
+    on_guard: Callable[[str, str], None] | None = None,
     synced_refs: MutableSet[str] | None = None,
 ) -> Agent[Any, str]:
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
@@ -565,6 +569,7 @@ def build_agent(
             on_workspace_ref=on_workspace_ref,
             on_sandbox_status=on_sandbox_status,
             on_status=on_status,
+            on_guard=on_guard,
             synced_refs=synced_refs,
         ),
     )
