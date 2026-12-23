@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import inspect
 import io
 import platform
@@ -158,6 +159,7 @@ class SyncProjectCapability(AbstractCapability[Any]):
     allow_internet_access: bool = False
     on_status: Callable[[str], None] | None = None
     synced_refs: MutableSet[str] = field(default_factory=set, repr=False)
+    base_hashes: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
 
     def _emit(self, message: str) -> None:
         if self.on_status is not None:
@@ -182,6 +184,7 @@ class SyncProjectCapability(AbstractCapability[Any]):
         skip_venv = platform.system() == "Darwin"
         self._emit("Syncing project files to sandbox...")
         count = await sync_workspace_files(ws, self.host_dir, skip_venv=skip_venv)
+        self._record_base_hashes(key)
         self._emit(f"Synced {count} files to sandbox.")
         if (
             skip_venv
@@ -209,6 +212,19 @@ class SyncProjectCapability(AbstractCapability[Any]):
         else:
             self._emit(f"Sandbox ready ({count} files synced).")
         self.synced_refs.add(key)
+
+    def _record_base_hashes(self, key: str) -> None:
+        """Record SHA-256 hashes of the host files synced into the container."""
+        root = self.host_dir.resolve()
+        hashes: dict[str, str] = {}
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            if any(part in _SYNC_BACK_SKIP_PARTS for part in rel.parts):
+                continue
+            hashes[rel.as_posix()] = _sha256_bytes(path.read_bytes())
+        self.base_hashes[key] = hashes
 
 
 @dataclass
@@ -399,6 +415,10 @@ def resolve_workspace(
     )
 
 
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def _build_sync_tar(host_dir: Path, *, skip_venv: bool) -> tuple[bytes, int]:
     root = host_dir.resolve()
     buf = io.BytesIO()
@@ -408,7 +428,7 @@ def _build_sync_tar(host_dir: Path, *, skip_venv: bool) -> tuple[bytes, int]:
             if not path.is_file():
                 continue
             rel = path.relative_to(root)
-            if skip_venv and ".venv" in rel.parts:
+            if skip_venv and any(part in _SYNC_BACK_SKIP_PARTS for part in rel.parts):
                 continue
             tar.add(path, arcname=rel.as_posix(), recursive=False)
             count += 1
@@ -441,7 +461,7 @@ async def sync_workspace_files(
         if not path.is_file():
             continue
         rel = path.relative_to(root)
-        if skip_venv and ".venv" in rel.parts:
+        if skip_venv and any(part in _SYNC_BACK_SKIP_PARTS for part in rel.parts):
             continue
         await workspace.write_bytes(rel.as_posix(), path.read_bytes())
         copied += 1
@@ -459,7 +479,7 @@ _SYNC_BACK_EXCLUDES = (
     ".small_coder_sync_back.tar.gz",
 )
 _SYNC_BACK_SKIP_PARTS = frozenset(
-    {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+    {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "node_modules"}
 )
 
 
@@ -472,8 +492,24 @@ def needs_project_sync(settings: SandboxSettings) -> bool:
     )
 
 
-def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> list[str]:
+def _host_file_conflicts(
+    target: Path, container_data: bytes, base: Mapping[str, str], rel: str
+) -> bool:
+    """Return True when the host file changed since it was synced into the sandbox."""
+    if not target.is_file() or rel not in base:
+        return False
+    current = _sha256_bytes(target.read_bytes())
+    if current == _sha256_bytes(container_data):
+        return False
+    return current != base[rel]
+
+
+def _extract_changed_tar_files(
+    archive_bytes: bytes, root: Path, base_hashes: Mapping[str, str] | None = None
+) -> tuple[list[str], list[str]]:
     changed: list[str] = []
+    conflicts: list[str] = []
+    base = base_hashes or {}
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
         for member in tar.getmembers():
             if not member.isfile():
@@ -492,10 +528,13 @@ def _extract_changed_tar_files(archive_bytes: bytes, root: Path) -> list[str]:
             data = extracted.read()
             if target.is_file() and target.read_bytes() == data:
                 continue
+            if _host_file_conflicts(target, data, base, rel.as_posix()):
+                conflicts.append(rel.as_posix())
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             changed.append(rel.as_posix())
-    return changed
+    return changed, conflicts
 
 
 def format_sync_back_summary(files: Sequence[str], *, show_files: bool = True) -> str:
@@ -509,7 +548,12 @@ def format_sync_back_summary(files: Sequence[str], *, show_files: bool = True) -
     return f"{header}\n{listing}"
 
 
-async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> list[str]:
+async def sync_back_workspace_files(
+    workspace: Workspace,
+    host_dir: Path,
+    *,
+    base_hashes: Mapping[str, str] | None = None,
+) -> list[str]:
     """Copy modified or new files from a sandbox `workspace` back into `host_dir`."""
     root = host_dir.resolve()
     archive_name = ".small_coder_sync_back.tar.gz"
@@ -528,7 +572,14 @@ async def sync_back_workspace_files(workspace: Workspace, host_dir: Path) -> lis
     finally:
         with contextlib.suppress(Exception):
             await workspace.run(f"rm -f {archive_name}", shell=True)
-    return _extract_changed_tar_files(archive_bytes, root)
+    changed, conflicts = _extract_changed_tar_files(archive_bytes, root, base_hashes)
+    for rel in conflicts:
+        warnings.warn(
+            f"Skipped syncing back {rel}: host file was modified since it was synced "
+            "into the sandbox.",
+            stacklevel=2,
+        )
+    return changed
 
 
 async def sync_back_workspace_ref(
@@ -547,7 +598,9 @@ async def sync_back_workspace_ref(
     if ws.read_only:
         return []
     await ws.working_dir()
-    return await sync_back_workspace_files(ws, host_dir)
+    base_hashes = getattr(capability, "base_hashes", {})
+    key = f"{ref.provider}:{ref.id}"
+    return await sync_back_workspace_files(ws, host_dir, base_hashes=base_hashes.get(key, {}))
 
 
 async def warm_workspace(
