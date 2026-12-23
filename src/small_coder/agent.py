@@ -71,6 +71,7 @@ from small_coder.small_model import (
     ImmediateSyntaxCheck,
     RepoSymbolMap,
     SetToolStrict,
+    ThinkingActionTracker,
     ThinkingBudgetState,
     build_adaptive_reasoning,
     build_loop_detector,
@@ -344,6 +345,7 @@ def build_capabilities(
     permission_state: PermissionSessionState | None = None,
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
     on_sandbox_status: Callable[[str], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     synced_refs: MutableSet[str] | None = None,
 ) -> list[AbstractCapability[Any]]:
     """Build the ordered capability stack for the coding agent."""
@@ -423,6 +425,8 @@ def build_capabilities(
         capabilities.append(RepoContext(walk_up="repo_root", tools=()))
         capabilities.append(RepoSymbolMap(root=settings.sandbox.working_dir))
     budget_state = ThinkingBudgetState()
+    effective_status = on_status if on_status is not None else on_sandbox_status
+    capabilities.append(ThinkingActionTracker(budget_state=budget_state))
     if settings.agent.adaptive_reasoning:
         capabilities.append(build_adaptive_reasoning(settings.agent, budget_state=budget_state))
     if settings.agent.tool_temperature is not None:
@@ -430,11 +434,16 @@ def build_capabilities(
             AdaptiveToolTemperature(
                 tool_temperature=settings.agent.tool_temperature,
                 default_temperature=settings.agent.temperature,
+                budget_state=budget_state,
             )
         )
     if harness.detect_loops:
         capabilities.append(
-            build_loop_detector(settings.agent.max_thinking_tokens, budget_state=budget_state)
+            build_loop_detector(
+                settings.agent.max_thinking_tokens,
+                budget_state=budget_state,
+                on_status=effective_status,
+            )
         )
     if harness.repair_tool_arguments:
         capabilities.append(RepairToolArguments())
@@ -501,6 +510,7 @@ def build_agent(
     permission_state: PermissionSessionState | None = None,
     on_workspace_ref: Callable[[WorkspaceRef], None] | None = None,
     on_sandbox_status: Callable[[str], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     synced_refs: MutableSet[str] | None = None,
 ) -> Agent[Any, str]:
     """Construct the configured `small-coder` Pydantic AI `Agent`."""
@@ -521,6 +531,7 @@ def build_agent(
             permission_state=permission_state,
             on_workspace_ref=on_workspace_ref,
             on_sandbox_status=on_sandbox_status,
+            on_status=on_status,
             synced_refs=synced_refs,
         ),
     )
