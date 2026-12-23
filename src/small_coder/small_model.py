@@ -48,6 +48,7 @@ SMALL_MODEL_INSTRUCTIONS = """You are a focused, pragmatic coding agent with 4 t
 `read_file`, `write_file`, `edit_file`, and `run_command`.
 
 Rules:
+- Break each task into smaller, actionable steps and complete them one by one.
 - Read relevant files with `read_file` before editing; do not guess file contents or symbols.
 - Keep thinking brief (2-4 short sentences max); once you know the next step, call a tool or \
 answer immediately.

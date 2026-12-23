@@ -202,7 +202,7 @@ def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[Sty
             return [[_frag("transcript.thinking.header", "  ▸ ✦ Thinking...")]]
         return []
     marker = "▾" if show_thinking else "▸"
-    header = f"  {marker} ✦ Thinking ({chars} chars)"
+    header = f"  {marker} ✦ Thinking"
     if not show_thinking:
         return [[_frag("transcript.thinking.header", header)]]
     lines: list[StyledLine] = [[_frag("transcript.thinking.header", header)]]

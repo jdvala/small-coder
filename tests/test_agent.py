@@ -514,3 +514,89 @@ def test_interactive_permissions_disable_parallel_tool_calls(tmp_path: Path) -> 
     assert strict_agent.model_settings.get("parallel_tool_calls") is False
     assert isinstance(full_agent.model_settings, dict)
     assert "parallel_tool_calls" not in full_agent.model_settings
+
+
+def test_compact_history_shrinks_older_messages(tmp_path: Path) -> None:
+    """Test that compact_history reduces message count while preserving recent turns."""
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    from small_coder.agent import compact_history
+
+    # Create a long history
+    messages: list[ModelMessage] = []
+    for i in range(20):
+        messages.append(ModelRequest(parts=[UserPromptPart(f"Message {i}")]))
+
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        harness=HarnessSettings(keep_messages=10),
+    )
+
+    compacted, removed = compact_history(messages, settings)
+
+    # Should keep only the most recent messages
+    assert len(compacted) == 10
+    assert removed == 10
+    # Should not mutate the original list
+    assert len(messages) == 20
+
+
+def test_compact_history_preserves_recent_turns(tmp_path: Path) -> None:
+    """Test that compact_history keeps the most recent messages intact."""
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    from small_coder.agent import compact_history
+
+    # Create a history with 15 messages
+    messages: list[ModelMessage] = []
+    for i in range(15):
+        messages.append(ModelRequest(parts=[UserPromptPart(f"Message {i}")]))
+
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        harness=HarnessSettings(keep_messages=5),
+    )
+
+    compacted, removed = compact_history(messages, settings)
+
+    # Should keep only the last 5 messages
+    assert len(compacted) == 5
+    assert removed == 10
+    # The last message should be the most recent
+    last_part = compacted[-1].parts[0]
+    assert isinstance(last_part, UserPromptPart)
+    assert last_part.content == "Message 14"
+
+
+def test_compact_history_avoids_orphaned_tool_returns(tmp_path: Path) -> None:
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        ToolCallPart,
+        ToolReturnPart,
+        UserPromptPart,
+    )
+
+    from small_coder.agent import compact_history
+
+    messages: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("Turn 1")]),
+        ModelResponse(parts=[ToolCallPart("read_file", {"path": "a.py"}, tool_call_id="c1")]),
+        ModelRequest(parts=[ToolReturnPart("read_file", "ok", tool_call_id="c1")]),
+        ModelRequest(parts=[UserPromptPart("Turn 2")]),
+        ModelResponse(parts=[ToolCallPart("read_file", {"path": "b.py"}, tool_call_id="c2")]),
+        ModelRequest(parts=[ToolReturnPart("read_file", "ok", tool_call_id="c2")]),
+    ]
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        harness=HarnessSettings(keep_messages=4),
+    )
+
+    compacted, removed = compact_history(messages, settings)
+    assert removed == 3
+    assert len(compacted) == 3
+    assert isinstance(compacted[0], ModelRequest)
+    assert any(isinstance(part, UserPromptPart) for part in compacted[0].parts)

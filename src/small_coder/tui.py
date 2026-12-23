@@ -117,7 +117,7 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
     ("header.dim", "Tools - read · write · edit · shell"),
 )
 _HELP_TEXT = (
-    "Commands: /help · /tools · /settings · /usage · /clear · "
+    "Commands: /help · /tools · /settings · /usage · /compact · /clear · "
     "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · "
     "/sandbox · /resume [id] · /sessions · /exit"
 )
@@ -150,6 +150,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/sync-back", "", "Copy changed files from sandbox to host"),
     SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
     SlashCommand("/usage", "", "Show cumulative token usage and context %"),
+    SlashCommand("/compact", "", "Compact conversation history now"),
     SlashCommand("/clear", "", "Clear conversation history and transcript"),
     SlashCommand("/new", "", "Wipe context and start a fresh session"),
     SlashCommand("/resume", "[id]", "Restore a saved session or the latest one"),
@@ -1797,6 +1798,8 @@ class FullScreenTUI:
         elif cmd == "/usage":
             summary = format_usage_summary(self.status.session_usage, 0.0)
             self.transcript.add_notice(f"Session usage: {summary}", tone="dim")
+        elif cmd == "/compact":
+            self._compact_history()
         elif cmd == "/clear":
             self.history.clear()
             self.transcript.clear()
@@ -1874,6 +1877,17 @@ class FullScreenTUI:
         )
         lines.append(f"synced={synced}")
         self.transcript.add_notice("  ".join(lines), tone="dim")
+
+    def _compact_history(self) -> None:
+        """Compact the conversation history and show a notice."""
+        from small_coder.agent import compact_history
+
+        compacted, removed = compact_history(self.history, self.settings)
+        if removed == 0:
+            self.transcript.add_notice("Nothing to compact.", tone="dim")
+        else:
+            self.history = compacted
+            self.transcript.add_notice(f"Compacted {removed} message(s).", tone="dim")
 
     def _persist_session(self) -> None:
         """Write the active session to disk, creating an id on first save."""

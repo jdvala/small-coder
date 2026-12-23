@@ -998,3 +998,26 @@ def test_sandbox_status_rolls_on_single_transcript_line(tmp_path: Path) -> None:
         tui.transcript.entries[-1].text
         == "Sandbox ready (42 files synced, dependencies installed)."
     )
+
+
+def test_compact_command_shrinks_history_and_adds_notice(tmp_path: Path) -> None:
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    from small_coder.settings import HarnessSettings
+
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
+        harness=HarnessSettings(keep_messages=3),
+    )
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
+    tui.history = [ModelRequest(parts=[UserPromptPart(f"Msg {i}")]) for i in range(6)]
+
+    tui._handle_slash("/compact")
+
+    assert len(tui.history) == 3
+    assert "Compacted 3 message(s)." in tui.transcript.entries[-1].text

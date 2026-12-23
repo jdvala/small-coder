@@ -17,7 +17,7 @@ from pydantic_ai.capabilities import (
     HandleDeferredToolCalls,
     RetryOnModelErrors,
 )
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolCallPart, UserPromptPart
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
@@ -508,6 +508,30 @@ def build_usage_limits(settings: HarnessSettings) -> UsageLimits:
 def default_agent_retries(settings: AppSettings) -> int:
     """Return output retry budget, giving loop/thinking recovery ample headroom."""
     return 10 if settings.harness.detect_loops else 2
+
+
+def compact_history(
+    messages: list[ModelMessage],
+    settings: AppSettings,
+) -> tuple[list[ModelMessage], int]:
+    """Compact conversation history without leaving orphaned tool-return parts."""
+    keep_messages = settings.harness.keep_messages
+    if len(messages) <= keep_messages:
+        return list(messages), 0
+
+    cut = len(messages) - keep_messages
+    while cut < len(messages):
+        msg = messages[cut]
+        if isinstance(msg, ModelRequest) and any(
+            isinstance(part, UserPromptPart) for part in msg.parts
+        ):
+            break
+        cut += 1
+
+    if cut == 0 or cut >= len(messages):
+        return list(messages), 0
+    compacted = list(messages[cut:])
+    return compacted, len(messages) - len(compacted)
 
 
 def build_agent(
