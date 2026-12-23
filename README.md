@@ -77,6 +77,8 @@ src/small_coder/
 └── cli.py           # CLI flags, single-shot runner, and headless REPL fallback
 ```
 
+See [docs/SMALL_MODEL_GUIDE.md](docs/SMALL_MODEL_GUIDE.md) for a deep dive into thinking-budget recovery, `RepeatedToolGuard`, edit/syntax safeguards, configuration, and benchmarking (`evals/` + Terminal-Bench).
+
 See [TUI_UI_IMPROVEMENT.md](TUI_UI_IMPROVEMENT.md) for the pi-parity gap analysis and remaining roadmap, and [TUI_PLAN.md](TUI_PLAN.md) / [TUI_TASKS.md](TUI_TASKS.md) for the historical Pax-inspired plan.
 
 ## Extending with Plugins
