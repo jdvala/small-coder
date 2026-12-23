@@ -4,7 +4,6 @@
 model = "mlx-community/Qwen4-35B-A3B-4bit"
 base_url = "http://127.0.0.1:8000/v1"
 context_window = 131072
-max_tokens = 16384
 supports_thinking = true
 routine_thinking = "low"
 max_thinking_tokens = 8000

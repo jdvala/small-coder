@@ -64,17 +64,23 @@ When stdin and stdout are attached to a terminal, interactive sessions run a fla
 
 ```text
 src/small_coder/
-├── settings.py      # Centralized pydantic-settings classes
-├── model.py         # Ollama / OpenAI-compatible / cloud Model builder
-├── plugins.py       # Capability & workspace plugin loader (module:Class + entry_points)
-├── small_model.py   # ThinkingBudgetDetector, BoundToolOutputs, ExhaustedRetryRecovery
-├── permissions.py   # Permissions rules, approval scopes, terminal [y/s/t/n/d] prompts
-├── agent.py         # 4-tool Agent assembly + capability stack
-├── display.py       # Headless Rich streaming display, diffs, and approval cards
-├── tui.py           # Full-screen prompt-toolkit app, approvals, slash commands, @ files
-├── tui_theme.py     # Flat pi-inspired palette and prompt-toolkit style map
-├── tui_transcript.py # Structured transcript entries, wrapping, and collapsible rendering
-└── cli.py           # CLI flags, single-shot runner, and headless REPL fallback
+├── __init__.py          # Public package exports
+├── cli.py               # CLI flags, single-shot runner, --inspect, and headless REPL
+├── sandbox/             # Dedicated polyglot Containerfile & sandbox image builder
+├── core/                # Main harness logic
+│   ├── agent.py         # 4-tool Agent assembly, capability stack, compact_history
+│   ├── model.py         # Ollama / OpenAI-compatible / cloud Model builder
+│   ├── small_model.py   # ThinkingBudgetDetector, RepeatedToolGuard, EditFileRecovery, RepoSymbolMap
+│   ├── permissions.py   # Permissions rules, approval scopes, terminal [y/s/t/n/d] prompts
+│   ├── plugins.py       # Capability, workspace, and sync-in/sync-back plugin loader
+│   ├── settings.py      # Centralized pydantic-settings classes
+│   ├── sessions.py      # Session persistence & resume store
+│   └── diagnostics.py   # Live JSONL TraceRecorder and read-only Unix inspect socket
+└── ui/                  # Frontend TUI & terminal display
+    ├── tui.py           # Full-screen prompt-toolkit app, approvals, slash commands, @ files
+    ├── tui_theme.py     # Flat pi-inspired palette and prompt-toolkit style map
+    ├── tui_transcript.py # Structured transcript entries, wrapping, and collapsible rendering
+    └── display.py       # Headless Rich streaming display, token formatting, diffs, approval cards
 ```
 
 See [docs/SMALL_MODEL_GUIDE.md](docs/SMALL_MODEL_GUIDE.md) for a deep dive into thinking-budget recovery, `RepeatedToolGuard`, edit/syntax safeguards, configuration, and benchmarking (`evals/` + Terminal-Bench).

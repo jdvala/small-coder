@@ -1,8 +1,13 @@
 """Minimal 4-tool coding harness tuned for 20B-30B models."""
 
-from small_coder.agent import CORE_TOOL_NAMES, build_agent, build_capabilities, build_usage_limits
-from small_coder.plugins import PluginError
-from small_coder.settings import (
+from small_coder.core.agent import (
+    CORE_TOOL_NAMES,
+    build_agent,
+    build_capabilities,
+    build_usage_limits,
+)
+from small_coder.core.plugins import PluginError
+from small_coder.core.settings import (
     AgentSettings,
     AppSettings,
     HarnessSettings,

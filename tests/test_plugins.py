@@ -17,9 +17,9 @@ from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import ReadOnlyWorkspace, Workspace, WorkspaceRef
 from pydantic_ai_harness.docker_container import DockerContainer
 
-from small_coder.agent import build_workspace_ref_destroyer
-from small_coder.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_settings
-from small_coder.plugins import (
+from small_coder.core.agent import build_workspace_ref_destroyer
+from small_coder.core.model import DEFAULT_OLLAMA_BASE_URL, build_model, build_model_settings
+from small_coder.core.plugins import (
     CustomWorkspaceCapability,
     PluginError,
     ReadOnlyWorkspaceCapability,
@@ -33,7 +33,7 @@ from small_coder.plugins import (
     sync_workspace_files,
     warm_workspace,
 )
-from small_coder.settings import AgentSettings, SandboxSettings
+from small_coder.core.settings import AgentSettings, SandboxSettings
 
 
 @dataclass
@@ -211,11 +211,11 @@ def test_load_entry_points_skips_broken_plugin(monkeypatch: pytest.MonkeyPatch) 
             return DummyCapability
 
     monkeypatch.setattr(
-        "small_coder.plugins.load_metadata_entry_points",
+        "small_coder.core.plugins.load_metadata_entry_points",
         lambda *, group: [BrokenEntryPoint(), GoodEntryPoint()],
     )
     with pytest.warns(UserWarning, match="Skipping broken plugin entry point 'broken'"):
-        loaded = load_entry_points("small_coder.plugins")
+        loaded = load_entry_points("small_coder.core.plugins")
     assert loaded == {"good": DummyCapability}
 
 
@@ -356,7 +356,7 @@ async def test_sync_project_capability_skips_venv_on_darwin_and_runs_uv_sync_whe
     (src / ".venv").mkdir()
     (src / ".venv" / "pyvenv.cfg").write_text("mac\n", encoding="utf-8")
 
-    monkeypatch.setattr("small_coder.plugins.platform.system", lambda: "Darwin")
+    monkeypatch.setattr("small_coder.core.plugins.platform.system", lambda: "Darwin")
 
     written: list[str] = []
     commands: list[str] = []

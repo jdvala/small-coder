@@ -73,34 +73,34 @@ from pydantic_ai_harness.shell import CommandFinishedEvent, CommandOutputEvent
 from rich.console import Console
 
 from small_coder import __version__
-from small_coder import sessions as sessions_store
-from small_coder.agent import (
+from small_coder.core import sessions as sessions_store
+from small_coder.core.agent import (
     CORE_TOOL_NAMES,
     build_agent,
     build_usage_limits,
     build_workspace_ref_destroyer,
     build_workspace_ref_syncer,
 )
-from small_coder.diagnostics import (
+from small_coder.core.diagnostics import (
     LiveInspectServer,
     TraceRecorder,
     default_run_dir,
     read_recent_trace,
     summarize_history,
 )
-from small_coder.display import format_token_count, format_tool_args, format_usage_summary
-from small_coder.permissions import (
+from small_coder.core.permissions import (
     ApprovalOutcome,
     ApprovalPromptInfo,
     PermissionSessionState,
     PromptApprover,
     build_chunked_diff,
 )
-from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
+from small_coder.core.plugins import PluginError, format_sync_back_summary, needs_project_sync
+from small_coder.core.settings import AppSettings, SandboxSettings, permission_mode_label
 from small_coder.sandbox import format_sandbox_error
-from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
-from small_coder.tui_theme import build_tui_style
-from small_coder.tui_transcript import (
+from small_coder.ui.display import format_token_count, format_tool_args, format_usage_summary
+from small_coder.ui.tui_theme import build_tui_style
+from small_coder.ui.tui_transcript import (
     StyledLine,
     TranscriptEntry,
     TranscriptState,
@@ -1961,7 +1961,7 @@ class FullScreenTUI:
 
     def _compact_history(self) -> None:
         """Compact the conversation history and show a notice."""
-        from small_coder.agent import compact_history
+        from small_coder.core.agent import compact_history
 
         compacted, removed = compact_history(self.history, self.settings)
         if removed == 0:

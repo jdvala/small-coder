@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 
-from small_coder.sessions import (
+from small_coder.core.sessions import (
     SessionMeta,
     delete_session,
     latest_session_id,

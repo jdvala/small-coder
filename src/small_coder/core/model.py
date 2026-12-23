@@ -11,7 +11,7 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
 
-from small_coder.settings import AgentSettings
+from small_coder.core.settings import AgentSettings
 
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 

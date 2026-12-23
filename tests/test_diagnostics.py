@@ -14,15 +14,15 @@ from pydantic_ai.usage import RequestUsage
 from rich.console import Console
 
 from small_coder.cli import _run_cli, build_parser
-from small_coder.diagnostics import (
+from small_coder.core.diagnostics import (
     LiveInspectServer,
     TraceRecorder,
     query_live_instance,
     read_recent_trace,
     summarize_history,
 )
-from small_coder.settings import AppSettings, SandboxSettings
-from small_coder.tui import FullScreenTUI
+from small_coder.core.settings import AppSettings, SandboxSettings
+from small_coder.ui.tui import FullScreenTUI
 
 
 def test_trace_recorder_writes_and_reads_jsonl(tmp_path: Path) -> None:
@@ -102,9 +102,9 @@ async def test_cli_inspect_falls_back_to_trace_when_no_socket(
         del args, kwargs
         return None
 
-    monkeypatch.setattr("small_coder.diagnostics.query_live_instance", fake_query)
+    monkeypatch.setattr("small_coder.core.diagnostics.query_live_instance", fake_query)
     monkeypatch.setattr(
-        "small_coder.diagnostics.read_recent_trace",
+        "small_coder.core.diagnostics.read_recent_trace",
         lambda limit=40: [{"kind": "turn_end", "context_tokens": 1200}],
     )
     args = build_parser().parse_args(["--inspect", "state"])

@@ -43,7 +43,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
-from small_coder.settings import PermissionsSettings
+from small_coder.core.settings import PermissionsSettings
 
 ApprovalScope = Literal["once", "target", "tool"]
 

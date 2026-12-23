@@ -28,20 +28,20 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from small_coder import __version__
-from small_coder import sessions as sessions_store
-from small_coder.agent import (
+from small_coder.core import sessions as sessions_store
+from small_coder.core.agent import (
     CORE_TOOL_NAMES,
     build_agent,
     build_usage_limits,
     build_workspace_ref_destroyer,
     build_workspace_ref_syncer,
 )
-from small_coder.display import format_usage_summary, make_event_stream_handler
-from small_coder.permissions import Approver, make_terminal_approver
-from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
+from small_coder.core.permissions import Approver, make_terminal_approver
+from small_coder.core.plugins import PluginError, format_sync_back_summary, needs_project_sync
+from small_coder.core.settings import AppSettings, load_settings
 from small_coder.sandbox import build_sandbox_image, format_sandbox_error
-from small_coder.settings import AppSettings, load_settings
-from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
+from small_coder.ui.display import format_usage_summary, make_event_stream_handler
+from small_coder.ui.tui import run_fullscreen_repl, should_use_fullscreen
 
 HELP_TEXT = """Commands:
   /tools                       Show active core tools
@@ -307,7 +307,7 @@ def handle_slash_command(
         console.print(f"[dim]Permission mode set to {arg}.[/dim]")
         return True, False, updated
     if cmd == "/compact":
-        from small_coder.agent import compact_history
+        from small_coder.core.agent import compact_history
 
         compacted, removed = compact_history(history, settings)
         if removed == 0:
@@ -596,7 +596,7 @@ async def run_repl(
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
     _configure_logging(args)
     if args.inspect is not None:
-        from small_coder.diagnostics import query_live_instance, read_recent_trace
+        from small_coder.core.diagnostics import query_live_instance, read_recent_trace
 
         snapshot = await query_live_instance(section=args.inspect)
         if snapshot is None:

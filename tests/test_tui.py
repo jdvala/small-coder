@@ -18,10 +18,10 @@ from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.file_system import FileEditedEvent, FileWrittenEvent
 
-from small_coder.agent import build_agent
-from small_coder.permissions import ApprovalPromptInfo
-from small_coder.settings import AppSettings, SandboxSettings
-from small_coder.tui import (
+from small_coder.core.agent import build_agent
+from small_coder.core.permissions import ApprovalPromptInfo
+from small_coder.core.settings import AppSettings, SandboxSettings
+from small_coder.ui.tui import (
     FileReferenceCompleter,
     FullScreenTUI,
     PromptCompleter,
@@ -39,7 +39,7 @@ from small_coder.tui import (
     list_project_files,
     run_fullscreen_repl,
 )
-from small_coder.tui_transcript import TranscriptState
+from small_coder.ui.tui_transcript import TranscriptState
 
 
 def test_slash_completer_offers_commands_and_permission_choices() -> None:
@@ -534,7 +534,7 @@ def test_copy_selection_uses_clipboard(monkeypatch: Any, tmp_path: Path) -> None
         sandbox=SandboxSettings(working_dir=tmp_path),
     )
     copied: list[str] = []
-    monkeypatch.setattr("small_coder.tui._copy_to_clipboard", copied.append)
+    monkeypatch.setattr("small_coder.ui.tui._copy_to_clipboard", copied.append)
     tui = FullScreenTUI(
         settings,
         history=InMemoryHistory(),
@@ -640,7 +640,7 @@ async def test_run_fullscreen_repl_destroys_sandbox_ref_on_exit(
         return _destroy
 
     monkeypatch.setattr(FullScreenTUI, "run", fake_run)
-    monkeypatch.setattr("small_coder.tui.build_workspace_ref_destroyer", fake_destroyer)
+    monkeypatch.setattr("small_coder.ui.tui.build_workspace_ref_destroyer", fake_destroyer)
 
     await run_fullscreen_repl(
         AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path)),
@@ -711,8 +711,8 @@ async def test_tui_sync_back_command_and_exit_autosync(
 
         return _destroy
 
-    monkeypatch.setattr("small_coder.tui.build_workspace_ref_syncer", fake_syncer)
-    monkeypatch.setattr("small_coder.tui.build_workspace_ref_destroyer", fake_destroyer)
+    monkeypatch.setattr("small_coder.ui.tui.build_workspace_ref_syncer", fake_syncer)
+    monkeypatch.setattr("small_coder.ui.tui.build_workspace_ref_destroyer", fake_destroyer)
 
     sandbox = SandboxSettings(backend="apple-container", working_dir=tmp_path)
     assert sandbox.show_synced_files is True
@@ -938,7 +938,7 @@ async def test_tui_resume_and_sessions_commands(
 ) -> None:
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
-    from small_coder import sessions as sessions_store
+    from small_coder.core import sessions as sessions_store
 
     sessions_dir = tmp_path / "sessions"
     settings = AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path))
@@ -1002,7 +1002,7 @@ def test_sandbox_status_rolls_on_single_transcript_line(tmp_path: Path) -> None:
 def test_compact_command_shrinks_history_and_adds_notice(tmp_path: Path) -> None:
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
-    from small_coder.settings import HarnessSettings
+    from small_coder.core.settings import HarnessSettings
 
     settings = AppSettings(
         _env_file=None,
@@ -1061,7 +1061,7 @@ def test_current_context_tokens_uses_last_response_not_cumulative_sum() -> None:
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
     from pydantic_ai.usage import RequestUsage
 
-    from small_coder.tui import _current_context_tokens
+    from small_coder.ui.tui import _current_context_tokens
 
     messages = [
         ModelRequest(parts=[UserPromptPart("step 1")]),

@@ -31,7 +31,7 @@ from pydantic_ai.workspaces import (
     WorkspaceRef,
 )
 
-from small_coder.settings import SandboxSettings
+from small_coder.core.settings import SandboxSettings
 
 
 class PluginError(RuntimeError):

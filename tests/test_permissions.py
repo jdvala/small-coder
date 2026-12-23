@@ -17,8 +17,8 @@ from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.permissions import PermissionRequest
 from rich.console import Console
 
-from small_coder.agent import build_agent
-from small_coder.permissions import (
+from small_coder.core.agent import build_agent
+from small_coder.core.permissions import (
     ApprovalOutcome,
     ApprovalPromptInfo,
     PermissionSessionState,
@@ -28,7 +28,12 @@ from small_coder.permissions import (
     make_deferred_approval_handler,
     make_terminal_approver,
 )
-from small_coder.settings import AgentSettings, AppSettings, PermissionsSettings, SandboxSettings
+from small_coder.core.settings import (
+    AgentSettings,
+    AppSettings,
+    PermissionsSettings,
+    SandboxSettings,
+)
 
 
 def _sample_request() -> PermissionRequest:

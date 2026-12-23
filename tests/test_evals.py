@@ -12,7 +12,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from evals.runner import run_eval_task
 from evals.tasks import EVAL_TASKS
-from small_coder.settings import AppSettings
+from small_coder.core.settings import AppSettings
 
 
 def _streaming_model(fn: Any) -> FunctionModel:
