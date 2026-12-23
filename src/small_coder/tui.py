@@ -1036,6 +1036,7 @@ class FullScreenTUI:
         self._turn_task: asyncio.Task[None] | None = None
         self._cancel_requested = False
         self._should_exit = False
+        self._sandbox_notice: TranscriptEntry | None = None
         self._show_safeguards = False
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
@@ -1682,6 +1683,7 @@ class FullScreenTUI:
     def _finish_turn(self) -> None:
         self._busy = False
         self.status.live_status = ""
+        self._sandbox_notice = None
         self._stop_spinner()
         self._turn_task = None
         self._current_token = None
@@ -1731,7 +1733,10 @@ class FullScreenTUI:
         self._refresh()
 
     def _on_sandbox_status(self, message: str) -> None:
-        self.transcript.add_notice(message, tone="dim")
+        if self._sandbox_notice is not None and self._sandbox_notice in self.transcript.entries:
+            self._sandbox_notice.text = message
+        else:
+            self._sandbox_notice = self.transcript.add_notice(message, tone="dim")
         self._refresh()
 
     def _on_live_status(self, message: str) -> None:
@@ -1926,6 +1931,7 @@ class FullScreenTUI:
         self.status.last_context_tokens = 0
         self.status.last_turn_summary = ""
         self.status.live_status = ""
+        self._sandbox_notice = None
         self.remembered.clear()
         self.permission_state.remembered_targets.clear()
         self.permission_state.allowed_exact_calls.clear()

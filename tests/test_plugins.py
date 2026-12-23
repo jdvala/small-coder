@@ -320,7 +320,7 @@ async def test_sync_project_capability_skips_venv_on_darwin_and_runs_uv_sync_whe
     assert any("uv sync" in cmd for cmd in commands)
     assert any("Starting sandbox..." in s for s in statuses)
     assert any("Synced 1 files" in s for s in statuses)
-    assert any("Sandbox dependencies ready." in s for s in statuses)
+    assert any("Sandbox ready (1 files synced, dependencies installed)." in s for s in statuses)
 
     commands.clear()
     written.clear()

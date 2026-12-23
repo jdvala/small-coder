@@ -189,17 +189,25 @@ class SyncProjectCapability(AbstractCapability[Any]):
             and (self.host_dir / "pyproject.toml").is_file()
         ):
             self._emit("Installing dependencies in sandbox (uv sync)...")
+            summary = f"Sandbox ready ({count} files synced; uv sync failed)."
             with contextlib.suppress(Exception):
                 res = await ws.run(
                     "if command -v uv >/dev/null 2>&1; then uv sync; else exit 127; fi",
                     shell=True,
                 )
                 if res.exit_code == 0:
-                    self._emit("Sandbox dependencies ready.")
+                    summary = f"Sandbox ready ({count} files synced, dependencies installed)."
                 elif res.exit_code == 127:
-                    self._emit("uv not found in sandbox image — skipped uv sync.")
+                    summary = (
+                        f"Sandbox ready ({count} files synced; uv not found, skipped uv sync)."
+                    )
                 else:
-                    self._emit(f"Sandbox uv sync failed (exit {res.exit_code}).")
+                    summary = (
+                        f"Sandbox ready ({count} files synced; uv sync exited {res.exit_code})."
+                    )
+            self._emit(summary)
+        else:
+            self._emit(f"Sandbox ready ({count} files synced).")
         self.synced_refs.add(key)
 
 
