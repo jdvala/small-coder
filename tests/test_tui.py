@@ -194,7 +194,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     banner_lines = header_text.splitlines()[:3]
     pipe_cols = [line.index("│", 8) for line in banner_lines]
     assert len(set(pipe_cols)) == 1
-    assert any(part[0] == "class:header.banner.glow" for part in header_fragments)
+    assert not any(part[0] == "class:header.banner.glow" for part in header_fragments)
     assert "/help" in header_text
     assert "/permissions" in header_text
     assert "Enter send" in header_text
@@ -205,15 +205,7 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert "Working" in top_rule
     assert "───" in top_rule
     assert top_rule.endswith("─")
-    glow_chars_0 = [part[1] for part in top_rule_fragments if part[0] == "class:editor.status.glow"]
-    tui._spinner_index = 2
-    glow_chars_2 = [
-        part[1]
-        for part in tui._editor_top_rule_fragments()
-        if part[0] == "class:editor.status.glow"
-    ]
-    assert glow_chars_0 == ["W"]
-    assert glow_chars_2 == ["r"]
+    assert not any(part[0] == "class:editor.status.glow" for part in top_rule_fragments)
     footer_text = "".join(part[1] for part in tui._footer_fragments())
     assert "Working" not in footer_text
     tui._busy = False
@@ -479,7 +471,7 @@ def test_transcript_click_toggles_clicked_entry() -> None:
     line_texts = [
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
     ]
-    tool_row = next(i for i, line in enumerate(line_texts) if "✓ Ran read_file" in line)
+    tool_row = next(i for i, line in enumerate(line_texts) if "● Ran read_file" in line)
     click(tool_row)
     content = control.create_content(width=60, height=10)
     rendered = "\n".join(

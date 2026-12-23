@@ -1267,20 +1267,7 @@ class FullScreenTUI:
         )
 
     def _banner_title_fragments(self) -> StyleAndTextTuples:
-        if not self._busy:
-            return [_text_fragment("header.banner", _BANNER_TITLE)]
-        sweep = self._spinner_index % (len(_BANNER_TITLE) + 3)
-        fragments: StyleAndTextTuples = []
-        for index, char in enumerate(_BANNER_TITLE):
-            distance = abs(index - sweep)
-            if distance == 0:
-                style = "header.banner.glow"
-            elif distance == 1:
-                style = "header.banner"
-            else:
-                style = "header.banner.dim"
-            fragments.append(_text_fragment(style, char))
-        return fragments
+        return [_text_fragment("header.banner", _BANNER_TITLE)]
 
     def _header_fragments(self) -> StyleAndTextTuples:
         width = self._term_width()
@@ -1322,18 +1309,9 @@ class FullScreenTUI:
         left_rule = "───"
         label = "Working"
         spinner = f" {_SPINNER_FRAMES[self._spinner_index]} "
-        sweep = self._spinner_index % (len(label) + 2)
-        status_fragments: StyleAndTextTuples = [_text_fragment("editor.status", spinner)]
-        for index, char in enumerate(label):
-            distance = abs(index - sweep)
-            if distance == 0:
-                style = "editor.status.glow"
-            elif distance == 1:
-                style = "editor.status"
-            else:
-                style = "editor.status.dim"
-            status_fragments.append(_text_fragment(style, char))
-        status_fragments.append(_text_fragment("editor.status", " "))
+        status_fragments: StyleAndTextTuples = [
+            _text_fragment("editor.status", f"{spinner}{label} ")
+        ]
         status_len = len(spinner) + len(label) + 1
         right_width = max(1, width - len(left_rule) - status_len)
         return [
