@@ -48,6 +48,7 @@ HELP_TEXT = """Commands:
   /usage                       Show cumulative session token usage
   /permissions <mode>          Switch permission mode (full | auto | read-only)
   /sync-back                   Copy changed files from sandbox to host
+  /compact                     Compact conversation history now
   /clear                       Reset conversation history
   /new                         Wipe context and start a fresh session
   /resume [id]                  Restore a saved session or the latest one
@@ -62,6 +63,7 @@ SLASH_COMMANDS = [
     "/usage",
     "/permissions",
     "/sync-back",
+    "/compact",
     "/clear",
     "/new",
     "/resume",
@@ -264,6 +266,17 @@ def handle_slash_command(
         )
         console.print(f"[dim]Permission mode set to {arg}.[/dim]")
         return True, False, updated
+    if cmd == "/compact":
+        from small_coder.agent import compact_history
+
+        compacted, removed = compact_history(history, settings)
+        if removed == 0:
+            console.print("[dim]Nothing to compact.[/dim]")
+        else:
+            history.clear()
+            history.extend(compacted)
+            console.print(f"[dim]Compacted {removed} message(s).[/dim]")
+        return True, False, settings
 
     console.print(f"[red]Unknown command {cmd!r}. Type /help for commands.[/red]")
     return True, False, settings
