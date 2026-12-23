@@ -457,3 +457,27 @@ def test_sandbox_containerfile_and_build_command(monkeypatch: pytest.MonkeyPatch
 
     cmd_docker = build_sandbox_image_cmd("docker")
     assert cmd_docker[:4] == ["docker", "build", "--tag", "small-coder-sandbox:latest"]
+
+
+def test_sandbox_error_formatting_includes_build_hint() -> None:
+    """format_sandbox_error appends the build hint when the default image is missing."""
+    from small_coder.sandbox import format_sandbox_error, is_missing_image_error
+
+    msg = "Error: image not found: small-coder-sandbox:latest"
+    result = format_sandbox_error(msg, backend="docker", image="small-coder-sandbox:latest")
+    assert "Run 'small-coder --build-sandbox'" in result
+    assert "make sandbox-image" in result
+
+    # Non-default image does not get the hint
+    result2 = format_sandbox_error(msg, backend="docker", image="custom:1")
+    assert result2 == msg
+
+    # Non-container backend does not get the hint
+    result3 = format_sandbox_error(msg, backend="local", image="small-coder-sandbox:latest")
+    assert result3 == msg
+
+    # is_missing_image_error detects various missing-image messages
+    assert is_missing_image_error("unable to find image") is True
+    assert is_missing_image_error("no such image") is True
+    assert is_missing_image_error("manifest unknown") is True
+    assert is_missing_image_error("connection refused") is False

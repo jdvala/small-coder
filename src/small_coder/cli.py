@@ -38,7 +38,7 @@ from small_coder.agent import (
 from small_coder.display import format_usage_summary, make_event_stream_handler
 from small_coder.permissions import Approver, make_terminal_approver
 from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
-from small_coder.sandbox import build_sandbox_image
+from small_coder.sandbox import build_sandbox_image, format_sandbox_error
 from small_coder.settings import AppSettings, load_settings
 from small_coder.tui import run_fullscreen_repl, should_use_fullscreen
 
@@ -146,7 +146,38 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Directory for saved session files (default: ~/.config/small-coder/sessions).",
     )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write debug logs (container and model errors) to PATH.",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug logging to --log-file (or stderr when omitted).",
+    )
     return parser
+
+
+def _configure_logging(args: argparse.Namespace) -> None:
+    """Configure Python logging for container and model diagnostics."""
+    import logging
+
+    debug = bool(getattr(args, "debug", False))
+    log_file: Path | None = getattr(args, "log_file", None)
+    if log_file is None and not debug:
+        return
+    level = logging.DEBUG if debug else logging.WARNING
+    root = logging.getLogger()
+    root.setLevel(level)
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handler: logging.Handler = logging.FileHandler(log_file, encoding="utf-8")
+        handler.setLevel(level)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        root.addHandler(handler)
 
 
 def apply_cli_overrides(settings: AppSettings, args: argparse.Namespace) -> AppSettings:
@@ -345,7 +376,7 @@ def _format_turn_error(exc: Exception, settings: AppSettings) -> str:
     ):
         endpoint = settings.agent.base_url or "http://localhost:11434/v1"
         return f"{msg}\nHint: check that your model server is running at {endpoint}."
-    return msg
+    return format_sandbox_error(msg, backend=settings.sandbox.backend, image=settings.sandbox.image)
 
 
 async def _cleanup_sandbox_ref(
@@ -554,6 +585,7 @@ async def run_repl(
 
 
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
+    _configure_logging(args)
     if args.version:
         console.print(f"small-coder {__version__}")
         return 0

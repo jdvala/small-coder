@@ -661,3 +661,27 @@ async def test_repeated_tool_guard_allows_distinct_spans_and_threshold_zero() ->
     disabled = RepeatedToolGuard(threshold=0)
     await disabled.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
     await disabled.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
+
+
+@pytest.mark.anyio
+async def test_exhausted_retry_recovery_emits_guard_notice() -> None:
+    from pydantic_ai.exceptions import ModelRetry, UnexpectedModelBehavior
+
+    events: list[tuple[str, str]] = []
+    recovery = ExhaustedRetryRecovery(on_guard=lambda s, d: events.append((s, d)))
+
+    ctx = _dummy_ctx()
+    call = ToolCallPart(tool_name="read_file", args={"path": "a.py"}, tool_call_id="c1")
+    tool_def = ToolDefinition(name="read_file")
+
+    err = UnexpectedModelBehavior("unexpected")
+    err.__cause__ = ModelRetry("retry message")
+
+    with pytest.raises(ToolFailed):
+        await recovery.on_tool_execute_error(
+            ctx, call=call, tool_def=tool_def, args={"path": "a.py"}, error=err
+        )
+
+    assert len(events) == 1
+    assert "Retry budget exhausted (read_file)" in events[0][0]
+    assert "retry message" in events[0][1]

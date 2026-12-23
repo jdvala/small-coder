@@ -469,7 +469,7 @@ def build_capabilities(
         capabilities.append(ReportToolErrors())
     capabilities.append(EditFileRecovery())
     capabilities.append(ImmediateSyntaxCheck())
-    capabilities.append(ExhaustedRetryRecovery())
+    capabilities.append(ExhaustedRetryRecovery(on_guard=on_guard))
     capabilities.append(build_tool_output_limits(harness.max_command_output_chars))
     capabilities.extend(_build_compaction(settings))
 
