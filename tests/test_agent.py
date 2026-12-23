@@ -600,3 +600,43 @@ def test_compact_history_avoids_orphaned_tool_returns(tmp_path: Path) -> None:
     assert len(compacted) == 3
     assert isinstance(compacted[0], ModelRequest)
     assert any(isinstance(part, UserPromptPart) for part in compacted[0].parts)
+
+
+def test_compact_history_clears_old_tool_results_within_single_turn(tmp_path: Path) -> None:
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        ToolCallPart,
+        ToolReturnPart,
+        UserPromptPart,
+    )
+
+    from small_coder.agent import compact_history
+
+    messages: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart("Single long turn")])]
+    for i in range(5):
+        messages.append(
+            ModelResponse(
+                parts=[ToolCallPart("read_file", {"path": f"f{i}.py"}, tool_call_id=f"c{i}")]
+            )
+        )
+        messages.append(
+            ModelRequest(parts=[ToolReturnPart("read_file", "x" * 500, tool_call_id=f"c{i}")])
+        )
+
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(working_dir=tmp_path),
+        harness=HarnessSettings(keep_messages=16, keep_pairs=6),
+    )
+
+    compacted, removed = compact_history(messages, settings)
+    assert removed == 3
+    cleared_parts = [
+        part
+        for msg in compacted
+        if isinstance(msg, ModelRequest)
+        for part in msg.parts
+        if isinstance(part, ToolReturnPart) and part.content == "[compacted]"
+    ]
+    assert len(cleared_parts) == 3
