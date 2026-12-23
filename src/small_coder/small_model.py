@@ -230,6 +230,7 @@ class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
     threshold: int = 2
     budget_state: ThinkingBudgetState | None = None
     on_status: Callable[[str], None] | None = None
+    on_guard: Callable[[str, str], None] | None = None
     _last_key: tuple[str, str] | None = field(default=None, init=False, repr=False)
     _streak: int = field(default=0, init=False, repr=False)
 
@@ -270,6 +271,19 @@ class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
             if recent_calls
             else "1. No prior tool results recorded."
         )
+        details = (
+            f"Triggered after {self.threshold} consecutive `{label}` calls.\n\n"
+            f"Recent thinking summary:\n{summary}\n\n"
+            f"Last tool calls:\n{calls_block}\n\n"
+            "Action: Switched to thinking=off, temperature=0.0 for pivot."
+        )
+        if self.on_guard is not None:
+            self.on_guard(
+                f"Repeated {label} — summarized last 2 steps, pivoting at temp=0",
+                details,
+            )
+        elif self.on_status is not None:
+            self.on_status(f"Repeated {label} — pivoting at temp=0")
         raise ModelRetry(
             "## Repeated action detected\n"
             f"You called `{label}` {self.threshold} times in a row without making progress.\n\n"
@@ -418,6 +432,7 @@ def _make_loop_handler(
     budget_state: ThinkingBudgetState | None,
     *,
     on_status: Callable[[str], None] | None = None,
+    on_guard: Callable[[str, str], None] | None = None,
 ):
     def handle(ctx: RunContext[Any], loop: DetectedLoop) -> None:
         """Interrupt overthinking and repeated-action loops with clear course correction."""
@@ -425,11 +440,21 @@ def _make_loop_handler(
             if budget_state is not None:
                 budget_state.suppress_next_thinking = True
                 budget_state.force_zero_temperature = True
-            if on_status is not None:
+            recovery_prompt = _build_interrupted_recovery_prompt(budget_state)
+            if on_guard is not None:
+                on_guard(
+                    "Thinking interrupted — switched to thinking=off, temp=0",
+                    recovery_prompt,
+                )
+            elif on_status is not None:
                 on_status("Thinking interrupted — switching to thinking=off, temp=0...")
-            ctx.enqueue(SystemPromptPart(content=_build_interrupted_recovery_prompt(budget_state)))
+            ctx.enqueue(SystemPromptPart(content=recovery_prompt))
             raise ModelRetry("Thinking budget exceeded; take concrete action now.")
 
+        if on_guard is not None:
+            on_guard(f"Loop guard ({loop.pattern}) — retrying", loop.message)
+        elif on_status is not None:
+            on_status(f"Loop guard ({loop.pattern}) — retrying...")
         ctx.enqueue(SystemPromptPart(content=loop.message))
         if loop.pattern in _IN_RESPONSE_PATTERNS:
             raise ModelRetry(
@@ -473,6 +498,7 @@ def build_loop_detector(
     *,
     budget_state: ThinkingBudgetState | None = None,
     on_status: Callable[[str], None] | None = None,
+    on_guard: Callable[[str, str], None] | None = None,
 ) -> DetectLoops[Any]:
     """Create `DetectLoops` configured for small-model overthinking and loop recovery."""
     return DetectLoops(
@@ -485,7 +511,7 @@ def build_loop_detector(
             budget_state=budget_state,
             on_status=on_status,
         ),
-        action=_make_loop_handler(budget_state, on_status=on_status),
+        action=_make_loop_handler(budget_state, on_status=on_status, on_guard=on_guard),
     )
 
 

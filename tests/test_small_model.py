@@ -637,7 +637,7 @@ async def test_repeated_tool_guard_interrupts_consecutive_identical_calls() -> N
     assert "read_file (a.py)" in msg
     assert budget_state.suppress_next_thinking is True
     assert budget_state.force_zero_temperature is True
-    assert len(statuses) == 1
+    assert len(statuses) == 2
     assert "Repeated read_file (a.py)" in statuses[0]
 
 

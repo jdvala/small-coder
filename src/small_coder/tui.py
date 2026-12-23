@@ -742,9 +742,16 @@ class PendingApproval:
 class TranscriptStreamDisplay:
     """Translate pydantic-ai streaming events into structured transcript entries."""
 
-    def __init__(self, transcript: TranscriptState, on_change: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        transcript: TranscriptState,
+        on_change: Callable[[], None],
+        *,
+        on_rejected_cb: Callable[[], None] | None = None,
+    ) -> None:
         self.transcript = transcript
         self._on_change = on_change
+        self._on_rejected_cb = on_rejected_cb
         self._call_titles: dict[str, str] = {}
         self._call_parts: dict[str, ToolCallPart] = {}
         self._pending_write_diffs: dict[str, tuple[str, str, bool]] = {}
@@ -763,7 +770,10 @@ class TranscriptStreamDisplay:
         self._changed()
 
     def on_rejected(self) -> None:
-        self.transcript.add_notice("Guard triggered — retrying...", tone="info")
+        if self._on_rejected_cb is not None:
+            self._on_rejected_cb()
+        else:
+            self.transcript.add_notice("Guard triggered — retrying...", tone="info")
         self._changed()
 
     def on_tool_call(self, part: ToolCallPart) -> None:
@@ -1038,6 +1048,7 @@ class FullScreenTUI:
         self._cancel_requested = False
         self._should_exit = False
         self._sandbox_notice: TranscriptEntry | None = None
+        self._guard_notice: TranscriptEntry | None = None
         self._show_safeguards = False
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
@@ -1663,6 +1674,7 @@ class FullScreenTUI:
         self._busy = False
         self.status.live_status = ""
         self._sandbox_notice = None
+        self._guard_notice = None
         self._stop_spinner()
         self._turn_task = None
         self._current_token = None
@@ -1698,7 +1710,11 @@ class FullScreenTUI:
 
     async def _stream_events(self, ctx: Any, events: AsyncIterable[AgentStreamEvent]) -> None:
         _ = ctx
-        display = TranscriptStreamDisplay(self.transcript, self._schedule_stream_refresh)
+        display = TranscriptStreamDisplay(
+            self.transcript,
+            self._schedule_stream_refresh,
+            on_rejected_cb=self._on_stream_rejected,
+        )
         try:
             async for event in events:
                 _dispatch_stream_event(display, event)
@@ -1718,9 +1734,29 @@ class FullScreenTUI:
             self._sandbox_notice = self.transcript.add_notice(message, tone="dim")
         self._refresh()
 
+    def _upsert_guard_notice(self, message: str, details: str | None = None) -> None:
+        if self._guard_notice is not None and self._guard_notice in self.transcript.entries:
+            self._guard_notice.text = message
+            if details is not None:
+                self._guard_notice.body = details
+        else:
+            self._guard_notice = self.transcript.add_notice(message, tone="info")
+            if details is not None:
+                self._guard_notice.body = details
+
     def _on_live_status(self, message: str) -> None:
         self.status.live_status = message
+        self._upsert_guard_notice(message)
         self._refresh()
+
+    def _on_guard_event(self, summary: str, details: str) -> None:
+        self.status.live_status = summary
+        self._upsert_guard_notice(summary, details)
+        self._refresh()
+
+    def _on_stream_rejected(self) -> None:
+        if self._guard_notice is None or self._guard_notice not in self.transcript.entries:
+            self._upsert_guard_notice("Guard triggered — retrying...")
 
     def _copy_selection(self, text: str) -> None:
         _copy_to_clipboard(text)
@@ -1924,6 +1960,7 @@ class FullScreenTUI:
         self.status.last_turn_summary = ""
         self.status.live_status = ""
         self._sandbox_notice = None
+        self._guard_notice = None
         self.remembered.clear()
         self.permission_state.remembered_targets.clear()
         self.permission_state.allowed_exact_calls.clear()
@@ -1937,6 +1974,7 @@ class FullScreenTUI:
                 on_workspace_ref=self._on_workspace_ref,
                 on_sandbox_status=self._on_sandbox_status,
                 on_status=self._on_live_status,
+                on_guard=self._on_guard_event,
                 synced_refs=self.synced_refs,
             )
         self._add_welcome()
@@ -1965,6 +2003,7 @@ class FullScreenTUI:
             on_workspace_ref=self._on_workspace_ref,
             on_sandbox_status=self._on_sandbox_status,
             on_status=self._on_live_status,
+            on_guard=self._on_guard_event,
             synced_refs=self.synced_refs,
         )
         self.transcript.add_notice(f"Permission mode set to {arg}.", tone="dim")
@@ -2037,6 +2076,7 @@ async def run_fullscreen_repl(
             on_workspace_ref=tui._on_workspace_ref,
             on_sandbox_status=tui._on_sandbox_status,
             on_status=tui._on_live_status,
+            on_guard=tui._on_guard_event,
             synced_refs=tui.synced_refs,
         )
     else:

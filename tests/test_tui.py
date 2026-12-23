@@ -1013,3 +1013,34 @@ def test_compact_command_shrinks_history_and_adds_notice(tmp_path: Path) -> None
 
     assert len(tui.history) == 3
     assert "Compacted 3 message(s)." in tui.transcript.entries[-1].text
+
+
+def test_guard_notice_rolls_updates_and_expands_details_on_click(tmp_path: Path) -> None:
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
+    )
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
+    before = len(tui.transcript.entries)
+    tui._on_live_status("Thinking budget reached — summarizing thoughts...")
+    tui._on_guard_event(
+        "Thinking interrupted — switched to thinking=off, temp=0",
+        "Bullet 1\nBullet 2",
+    )
+    tui._on_stream_rejected()
+
+    assert len(tui.transcript.entries) == before + 1
+    idx = len(tui.transcript.entries) - 1
+    collapsed = "\n".join("".join(f[1] for f in line) for line in tui.transcript.render_lines())
+    assert "Thinking interrupted — switched to thinking=off, temp=0" in collapsed
+    assert "(click for details)" in collapsed
+    assert "Bullet 1" not in collapsed
+
+    assert tui.transcript.toggle_entry(idx) is not None
+    expanded = "\n".join("".join(f[1] for f in line) for line in tui.transcript.render_lines())
+    assert "Bullet 1" in expanded
+    assert "Bullet 2" in expanded

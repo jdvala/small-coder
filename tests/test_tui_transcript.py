@@ -94,6 +94,20 @@ def test_notices_errors_meta_and_clear() -> None:
     assert transcript.render_lines() == []
 
 
+def test_notice_with_body_toggles_details_in_place() -> None:
+    transcript = TranscriptState()
+    entry = transcript.add_notice("Repeated read_file (a.py) — pivoting at temp=0", tone="info")
+    entry.body = "Summary:\n- Re-read a.py twice"
+
+    collapsed = _plain(transcript.render_lines())
+    assert "(click for details)" in collapsed
+    assert "Re-read a.py twice" not in collapsed
+
+    assert transcript.toggle_entry(0) is entry
+    expanded = _plain(transcript.render_lines())
+    assert "Re-read a.py twice" in expanded
+
+
 def test_wrap_styled_lines_never_exceeds_width_and_preserves_text() -> None:
     line: StyledLine = [
         ("class:transcript.user", "❯ "),
