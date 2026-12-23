@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import json
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -19,9 +19,13 @@ from pydantic_ai.direct import model_request
 from pydantic_ai.exceptions import ModelRetry, ToolFailed, ToolRetryError, UnexpectedModelBehavior
 from pydantic_ai.messages import (
     BaseToolReturnPart,
+    ModelMessage,
     ModelRequest,
+    ModelResponse,
     RetryFeedbackPart,
     SystemPromptPart,
+    TextPart,
+    ThinkingPart,
     ToolCallPart,
     UserPromptPart,
 )
@@ -113,6 +117,169 @@ class ThinkingActionTracker(AbstractCapability[AgentDepsT]):
         del ctx, call
         self.budget_state.record_action(tool_def.name, args)
         return result
+
+
+def _tool_call_signature(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
+    """Return a normalized `(scope, detail)` signature for consecutive-repeat detection."""
+    if tool_name == "read_file":
+        path = str(args.get("path", ""))
+        span = (
+            f"{args.get('start_line')}:{args.get('end_line')}:"
+            f"{args.get('offset')}:{args.get('limit')}"
+        )
+        return f"read_file:{path}", span
+    if tool_name == "edit_file":
+        path = str(args.get("path", ""))
+        detail = json.dumps(
+            {"old": args.get("old_text"), "edits": args.get("edits")}, sort_keys=True
+        )
+        return f"edit_file:{path}", detail
+    if tool_name == "write_file":
+        path = str(args.get("path", ""))
+        return f"write_file:{path}", str(hash(str(args.get("content", ""))))
+    if tool_name == "run_command":
+        return "run_command", " ".join(str(args.get("command", "")).split())
+    return tool_name, json.dumps(args, sort_keys=True, default=str)
+
+
+def _tool_target_label(tool_name: str, args: dict[str, Any]) -> str:
+    if tool_name in ("read_file", "edit_file", "write_file"):
+        path = args.get("path")
+        return f"{tool_name} ({path})" if isinstance(path, str) and path else tool_name
+    if tool_name == "run_command":
+        cmd = " ".join(str(args.get("command", "")).split())[:48]
+        return f"run_command ({cmd})" if cmd else "run_command"
+    return tool_name
+
+
+def _extract_recent_thinking_and_calls(
+    messages: Sequence[ModelMessage],
+) -> tuple[list[str], list[str]]:
+    """Collect up to the last 2 thinking blocks and last 2 tool call/result summaries."""
+    thinking_blocks: list[str] = []
+    returns_by_id: dict[str, str] = {}
+    calls: list[str] = []
+
+    for msg in reversed(messages):
+        if isinstance(msg, ModelRequest):
+            for part in msg.parts:
+                if isinstance(part, BaseToolReturnPart) and part.tool_call_id:
+                    returns_by_id[part.tool_call_id] = str(part.content).strip()[:160]
+        elif isinstance(msg, ModelResponse):
+            for part in reversed(msg.parts):
+                if (
+                    isinstance(part, ThinkingPart)
+                    and part.content.strip()
+                    and len(thinking_blocks) < 2
+                ) or (
+                    isinstance(part, TextPart)
+                    and "<think>" in part.content
+                    and len(thinking_blocks) < 2
+                ):
+                    thinking_blocks.append(part.content.strip())
+                elif isinstance(part, ToolCallPart) and len(calls) < 2:
+                    args = part.args if isinstance(part.args, dict) else {}
+                    label = _tool_target_label(part.tool_name, args)
+                    outcome = returns_by_id.get(part.tool_call_id or "", "pending/no return")
+                    calls.append(f"`{label}` -> {outcome}")
+    thinking_blocks.reverse()
+    calls.reverse()
+    return thinking_blocks, calls
+
+
+async def _summarize_repeated_tool_context(
+    ctx: RunContext[Any],
+    thinking_blocks: list[str],
+    recent_calls: list[str],
+) -> str:
+    """Summarize last 2 thinking blocks and last 2 tool calls into concise bullets."""
+    joined_thinking = "\n---\n".join(thinking_blocks).replace("<think>", "").replace("</think>", "")
+    fallback = _extract_thinking_digest(joined_thinking) if joined_thinking.strip() else ""
+    if not isinstance(ctx.model, Model) or not (joined_thinking.strip() or recent_calls):
+        return fallback or "- No prior reasoning recorded."
+    prompt = (
+        "The agent repeated the same tool call without making progress. "
+        "Summarize what it was thinking and doing in at most 5 concise bullet points ('- ...') "
+        "so it can pick a different next action.\n\n"
+        f"Recent thinking:\n{joined_thinking[-4_000:] or '(none)'}\n\n"
+        f"Recent tool calls:\n{chr(10).join(recent_calls) or '(none)'}"
+    )
+    try:
+        response = await asyncio.wait_for(
+            model_request(
+                ctx.model,
+                [ModelRequest.user_text_prompt(prompt)],
+                model_settings=ModelSettings(temperature=0.0, max_tokens=220, thinking=False),
+            ),
+            timeout=15.0,
+        )
+        summary = (response.text or "").strip()
+        if summary:
+            lines = [line.strip() for line in summary.splitlines() if line.strip()][:5]
+            return "\n".join(lines)[:600]
+    except Exception:  # noqa: BLE001
+        pass
+    return fallback or "- Repeated the same tool call without changing inputs or fixing the error."
+
+
+@dataclass
+class RepeatedToolGuard(AbstractCapability[AgentDepsT]):
+    """Intercept consecutive identical tool calls early with a summary & pivot reminder."""
+
+    threshold: int = 2
+    budget_state: ThinkingBudgetState | None = None
+    on_status: Callable[[str], None] | None = None
+    _last_key: tuple[str, str] | None = field(default=None, init=False, repr=False)
+    _streak: int = field(default=0, init=False, repr=False)
+
+    async def before_tool_execute(
+        self,
+        ctx: RunContext[AgentDepsT],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        del call
+        if self.threshold <= 0:
+            return args
+        key = _tool_call_signature(tool_def.name, args)
+        if key == self._last_key:
+            self._streak += 1
+        else:
+            self._last_key = key
+            self._streak = 1
+        if self._streak < self.threshold:
+            return args
+
+        self._streak = 0
+        self._last_key = None
+        label = _tool_target_label(tool_def.name, args)
+        if self.on_status is not None:
+            self.on_status(f"Repeated {label} detected — summarizing last steps...")
+
+        thinking_blocks, recent_calls = _extract_recent_thinking_and_calls(ctx.messages)
+        summary = await _summarize_repeated_tool_context(ctx, thinking_blocks, recent_calls)
+        if self.budget_state is not None:
+            self.budget_state.suppress_next_thinking = True
+            self.budget_state.force_zero_temperature = True
+
+        calls_block = (
+            "\n".join(f"{idx}. {item}" for idx, item in enumerate(recent_calls, 1))
+            if recent_calls
+            else "1. No prior tool results recorded."
+        )
+        raise ModelRetry(
+            "## Repeated action detected\n"
+            f"You called `{label}` {self.threshold} times in a row without making progress.\n\n"
+            "## What you were thinking (last 2 turns)\n"
+            f"{summary}\n\n"
+            "## Last 2 tool calls & results\n"
+            f"{calls_block}\n\n"
+            "## What to do next\n"
+            "Do NOT repeat the same call again. Choose a different approach "
+            "(edit a different block, inspect another file, or run a different diagnostic)."
+        )
 
 
 async def _summarize_interrupted_thinking(

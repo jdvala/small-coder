@@ -11,6 +11,7 @@ These capabilities protect small models against overthinking, malformed JSON, co
 | `LocalWorkspace` | `pydantic_ai.capabilities` | Default workspace bound to `sandbox.working_dir`. |
 | `AdaptiveReasoning` | `pydantic_ai_harness.adaptive_reasoning` | Sets `deliberate='low'` on new prompts/errors and `routine=False` on successful tool-result continuations. |
 | `DetectLoops` + `ThinkingBudgetDetector` | `pydantic_ai_harness.detect_loops` + `small_coder.small_model` | Catches repeating tool calls/results/text/args and aborts runaway thinking past `max_thinking_tokens`. |
+| `RepeatedToolGuard` | `small_coder.small_model` | Intercepts `harness.repeated_tool_threshold` (default `2`) consecutive identical tool calls before execution, notifies status, and summarizes the last 2 thoughts + 2 tool calls to force a pivot. |
 | `RepairToolArguments` | `pydantic_ai_harness.repair_tool_arguments` | Fixes trailing commas and broken JSON from 20B–30B models before Pydantic validation. |
 | `ReportToolErrors` | `pydantic_ai_harness.report_tool_errors` | Surfaces recoverable tool exceptions as `ToolFailed` instead of crashing the run. |
 | `ExhaustedRetryRecovery` | `small_coder.small_model` | Converts exhausted `ModelRetry` errors (e.g., repeated `edit_file` mismatch) into `ToolFailed`. |

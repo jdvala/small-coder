@@ -69,6 +69,7 @@ from small_coder.small_model import (
     EditFileRecovery,
     ExhaustedRetryRecovery,
     ImmediateSyntaxCheck,
+    RepeatedToolGuard,
     RepoSymbolMap,
     SetToolStrict,
     ThinkingActionTracker,
@@ -441,6 +442,14 @@ def build_capabilities(
         capabilities.append(
             build_loop_detector(
                 settings.agent.max_thinking_tokens,
+                budget_state=budget_state,
+                on_status=effective_status,
+            )
+        )
+    if harness.repeated_tool_threshold > 0:
+        capabilities.append(
+            RepeatedToolGuard(
+                threshold=harness.repeated_tool_threshold,
                 budget_state=budget_state,
                 on_status=effective_status,
             )

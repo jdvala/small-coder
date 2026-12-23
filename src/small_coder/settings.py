@@ -68,6 +68,7 @@ class HarnessSettings(BaseModel):
     deduplicate_file_reads: bool = True
     clamp_oversized_messages: bool = True
     detect_loops: bool = True
+    repeated_tool_threshold: int = Field(default=2, ge=0)
     repair_tool_arguments: bool = True
     report_tool_errors: bool = True
     report_stale_files: bool = True
