@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,9 +32,22 @@ class AgentSettings(BaseModel):
     adaptive_reasoning: bool = True
     deliberate_thinking: ThinkingLevel = "low"
     routine_thinking: ThinkingLevel = False
-    max_thinking_chars: int = Field(default=2_500, gt=0)
+    max_thinking_tokens: int = Field(default=1_000, gt=0)
     supports_thinking: bool | None = None
     tool_strict: bool | None = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_thinking_chars(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "max_thinking_tokens" not in data:
+            legacy_chars = data.get("max_thinking_chars")
+            if legacy_chars is not None:
+                with contextlib.suppress(TypeError, ValueError):
+                    data = {
+                        **data,
+                        "max_thinking_tokens": max(1, int(legacy_chars) // 4),
+                    }
+        return data
 
 
 class HarnessSettings(BaseModel):

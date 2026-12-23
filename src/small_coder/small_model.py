@@ -93,11 +93,14 @@ def _unclosed_think_chars(text: str) -> int:
     return len(text) - start
 
 
+_CHARS_PER_TOKEN = 4
+
+
 @dataclass(kw_only=True)
 class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
     """Detect both verbatim repetition and runaway non-repeating thinking."""
 
-    max_thinking_chars: int = 2_500
+    max_thinking_tokens: int = 1_000
     budget_state: ThinkingBudgetState | None = None
 
     async def detect(self, ctx: RunContext[AgentDepsT], sample: StreamSample) -> Repetition | None:
@@ -106,15 +109,13 @@ class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
             if self.budget_state is not None:
                 self.budget_state.last_cutoff_digest = None
             return repeated
-        if sample.channel == "thinking" and sample.total_chars > self.max_thinking_chars:
+        max_chars = self.max_thinking_tokens * _CHARS_PER_TOKEN
+        if sample.channel == "thinking" and sample.total_chars > max_chars:
             if self.budget_state is not None:
                 self.budget_state.last_cutoff_digest = _extract_thinking_digest(sample.text)
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
-        if (
-            sample.channel == "text"
-            and _unclosed_think_chars(sample.text) > self.max_thinking_chars
-        ):
+        if sample.channel == "text" and _unclosed_think_chars(sample.text) > max_chars:
             if self.budget_state is not None:
                 start = sample.text.rfind("<think>")
                 raw_think = sample.text[start + len("<think>") :] if start >= 0 else sample.text
@@ -186,7 +187,7 @@ def build_adaptive_reasoning(
 
 
 def build_loop_detector(
-    max_thinking_chars: int,
+    max_thinking_tokens: int,
     *,
     budget_state: ThinkingBudgetState | None = None,
 ) -> DetectLoops[Any]:
@@ -197,7 +198,7 @@ def build_loop_detector(
         alternating_calls_threshold=3,
         repeated_text_threshold=3,
         stream_detector=ThinkingBudgetDetector(
-            max_thinking_chars=max_thinking_chars,
+            max_thinking_tokens=max_thinking_tokens,
             budget_state=budget_state,
         ),
         action=_make_loop_handler(budget_state),
