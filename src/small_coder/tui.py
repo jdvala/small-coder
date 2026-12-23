@@ -90,6 +90,7 @@ from small_coder.permissions import (
     build_chunked_diff,
 )
 from small_coder.plugins import PluginError, format_sync_back_summary, needs_project_sync
+from small_coder.sandbox import format_sandbox_error
 from small_coder.settings import AppSettings, SandboxSettings, permission_mode_label
 from small_coder.tui_theme import build_tui_style
 from small_coder.tui_transcript import (
@@ -423,7 +424,7 @@ def _error_text(exc: Exception, settings: AppSettings) -> str:
     ):
         endpoint = settings.agent.base_url or "http://localhost:11434/v1"
         return f"{msg}\nHint: check that your model server is running at {endpoint}."
-    return msg
+    return format_sandbox_error(msg, backend=settings.sandbox.backend, image=settings.sandbox.image)
 
 
 class TranscriptControl(UIControl):

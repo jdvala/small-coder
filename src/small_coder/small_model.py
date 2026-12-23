@@ -542,6 +542,8 @@ def build_tool_output_limits(max_chars: int) -> BoundToolOutputs[Any]:
 class ExhaustedRetryRecovery(AbstractCapability[AgentDepsT]):
     """Convert exhausted `ModelRetry` errors into `ToolFailed` so runs adapt instead of aborting."""
 
+    on_guard: Callable[[str, str], None] | None = None
+
     async def on_tool_execute_error(
         self,
         ctx: RunContext[AgentDepsT],
@@ -554,10 +556,13 @@ class ExhaustedRetryRecovery(AbstractCapability[AgentDepsT]):
         cause = error.__cause__
         if not isinstance(error, UnexpectedModelBehavior) or not isinstance(cause, ModelRetry):
             raise error
-        raise ToolFailed(
+        detail = (
             f"{cause.message}\n\n`{call.tool_name}` failed repeatedly. "
             "Re-read the file or check the workspace state before trying again."
-        ) from error
+        )
+        if self.on_guard is not None:
+            self.on_guard(f"Retry budget exhausted ({call.tool_name}) — recovered", detail)
+        raise ToolFailed(detail) from error
 
 
 def _find_closest_snippet(file_text: str, old_text: str, *, max_lines: int = 16) -> str | None:

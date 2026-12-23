@@ -447,3 +447,38 @@ async def test_run_cli_forwards_on_sandbox_status_to_build_agent(
     assert len(captured) == 1
     on_status = captured[0]
     assert callable(on_status)
+
+
+def test_cli_parser_and_configure_logging(tmp_path: Path) -> None:
+    import logging
+
+    from small_coder.cli import _configure_logging, build_parser
+
+    log_path = tmp_path / "logs" / "debug.log"
+    args = build_parser().parse_args(["--log-file", str(log_path), "--debug", "hello"])
+    assert args.log_file == log_path
+    assert args.debug is True
+
+    root = logging.getLogger()
+    before = len(root.handlers)
+    _configure_logging(args)
+    try:
+        assert root.level == logging.DEBUG
+        assert len(root.handlers) == before + 1
+        assert log_path.exists()
+    finally:
+        for handler in root.handlers[before:]:
+            handler.close()
+            root.removeHandler(handler)
+
+
+def test_cli_format_turn_error_includes_sandbox_hint() -> None:
+    from small_coder.cli import _format_turn_error
+
+    settings = AppSettings(
+        _env_file=None,
+        sandbox=SandboxSettings(backend="docker", image="small-coder-sandbox:latest"),
+    )
+    result = _format_turn_error(Exception("unable to find image"), settings)
+    assert "Run 'small-coder --build-sandbox'" in result
+    assert "make sandbox-image" in result

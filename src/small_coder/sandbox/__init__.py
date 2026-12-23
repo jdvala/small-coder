@@ -12,6 +12,37 @@ from small_coder.settings import DEFAULT_SANDBOX_IMAGE
 
 CONTAINERFILE_PATH = Path(__file__).with_name("Containerfile")
 
+MISSING_IMAGE_HINT = (
+    "Run 'small-coder --build-sandbox' (or 'make sandbox-image') to build the sandbox image."
+)
+_MISSING_IMAGE_MARKERS = (
+    "image not found",
+    "unable to find image",
+    "no such image",
+    "pull access denied",
+    "manifest unknown",
+    "image does not exist",
+    "image not known",
+    "not found: image",
+)
+
+
+def is_missing_image_error(message: str) -> bool:
+    """Return True when a container error message indicates the sandbox image is missing."""
+    lowered = message.lower()
+    return any(marker in lowered for marker in _MISSING_IMAGE_MARKERS)
+
+
+def format_sandbox_error(message: str, *, backend: str, image: str) -> str:
+    """Append the image build hint when the default sandbox image is missing."""
+    if (
+        backend in ("apple-container", "docker")
+        and image == DEFAULT_SANDBOX_IMAGE
+        and is_missing_image_error(message)
+    ):
+        return f"{message}\n{MISSING_IMAGE_HINT}"
+    return message
+
 
 def resolve_image_builder(backend: str) -> str:
     """Choose the container CLI (`container` or `docker`) for building the sandbox image."""
