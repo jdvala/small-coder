@@ -328,6 +328,7 @@ class SessionStatusState:
     active_workspace_ref: WorkspaceRef | None = None
     last_context_tokens: int = 0
     last_turn_summary: str = ""
+    live_status: str = ""
 
 
 def format_footer_line(
@@ -365,7 +366,12 @@ def format_footer_lines(
 ) -> tuple[str, str]:
     """Build the two-line footer: session metadata plus last turn usage or hints."""
     meta = format_footer_line(state, width=width, scrolled=scrolled)
-    usage_line = f" {state.last_turn_summary}" if state.last_turn_summary else f" {_SHORTCUTS_TEXT}"
+    if state.live_status:
+        usage_line = f" {state.live_status}"
+    elif state.last_turn_summary:
+        usage_line = f" {state.last_turn_summary}"
+    else:
+        usage_line = f" {_SHORTCUTS_TEXT}"
     if len(usage_line) > width:
         usage_line = usage_line[: max(1, width)]
     return meta, usage_line
@@ -1675,6 +1681,7 @@ class FullScreenTUI:
 
     def _finish_turn(self) -> None:
         self._busy = False
+        self.status.live_status = ""
         self._stop_spinner()
         self._turn_task = None
         self._current_token = None
@@ -1725,6 +1732,10 @@ class FullScreenTUI:
 
     def _on_sandbox_status(self, message: str) -> None:
         self.transcript.add_notice(message, tone="dim")
+        self._refresh()
+
+    def _on_live_status(self, message: str) -> None:
+        self.status.live_status = message
         self._refresh()
 
     def _copy_selection(self, text: str) -> None:
@@ -1914,6 +1925,7 @@ class FullScreenTUI:
         self.status.session_usage = RunUsage()
         self.status.last_context_tokens = 0
         self.status.last_turn_summary = ""
+        self.status.live_status = ""
         self.remembered.clear()
         self.permission_state.remembered_targets.clear()
         self.permission_state.allowed_exact_calls.clear()
@@ -1926,6 +1938,7 @@ class FullScreenTUI:
                 permission_state=self.permission_state,
                 on_workspace_ref=self._on_workspace_ref,
                 on_sandbox_status=self._on_sandbox_status,
+                on_status=self._on_live_status,
                 synced_refs=self.synced_refs,
             )
         self._add_welcome()
@@ -1953,6 +1966,7 @@ class FullScreenTUI:
             permission_state=self.permission_state,
             on_workspace_ref=self._on_workspace_ref,
             on_sandbox_status=self._on_sandbox_status,
+            on_status=self._on_live_status,
             synced_refs=self.synced_refs,
         )
         self.transcript.add_notice(f"Permission mode set to {arg}.", tone="dim")
@@ -2024,6 +2038,7 @@ async def run_fullscreen_repl(
             permission_state=tui.permission_state,
             on_workspace_ref=tui._on_workspace_ref,
             on_sandbox_status=tui._on_sandbox_status,
+            on_status=tui._on_live_status,
             synced_refs=tui.synced_refs,
         )
     else:

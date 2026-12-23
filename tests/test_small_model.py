@@ -85,7 +85,7 @@ def test_loop_detector_interrupts_overthinking_and_retries() -> None:
             )
         has_nudge = any(
             isinstance(part, (SystemPromptPart, UserPromptPart))
-            and "Stop deliberating" in str(part.content)
+            and "Take concrete action immediately" in str(part.content)
             for msg in messages
             if hasattr(msg, "parts")
             for part in msg.parts
@@ -236,28 +236,41 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
     from pydantic_ai.messages import SystemPromptPart
     from pydantic_ai_harness.detect_loops import StreamSample
 
+    from small_coder.small_model import AdaptiveToolTemperature, ThinkingActionTracker
+
     budget_state = ThinkingBudgetState()
-    detector = ThinkingBudgetDetector(max_thinking_tokens=5, budget_state=budget_state)
-    detector_cap = build_loop_detector(max_thinking_tokens=5, budget_state=budget_state)
+    statuses: list[str] = []
+
+    def summary_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        return ModelResponse(
+            parts=[TextPart("- Inspected tui.py\n- Edited line 42\n- Next: run make check")]
+        )
+
+    detector = ThinkingBudgetDetector(
+        max_thinking_tokens=5, budget_state=budget_state, on_status=statuses.append
+    )
+    detector_cap = build_loop_detector(
+        max_thinking_tokens=5, budget_state=budget_state, on_status=statuses.append
+    )
+    tracker = ThinkingActionTracker(budget_state=budget_state)
+    await tracker.after_tool_execute(
+        _dummy_ctx(),
+        call=ToolCallPart(tool_name="edit_file", args={"path": "src/tui.py"}),
+        tool_def=ToolDefinition(name="edit_file"),
+        args={"path": "src/tui.py"},
+        result="ok",
+    )
+
     ctx = RunContext(
         deps=None,
-        model=TestModel(),
+        model=FunctionModel(summary_model),
         usage=RunUsage(),
         messages=[ModelRequest(parts=[UserPromptPart("hi")])],
         pending_messages=[],
     )
 
-    thinking = "\n".join(
-        [
-            "step 1 explore",
-            "step 2 check",
-            "step 3 inspect tui.py",
-            "step 3 inspect tui.py",  # duplicate line should be deduplicated
-            "step 5 edit line 42",
-            "step 6 run make check",
-            "step 7 verify output",
-        ]
-    )
+    thinking = "step 1 explore\nstep 2 check\nstep 3 inspect tui.py\n"
     rep = await detector.detect(
         ctx,
         StreamSample(
@@ -270,13 +283,7 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
     )
     assert rep is not None
     assert budget_state.last_cutoff_digest is not None
-    assert budget_state.last_cutoff_digest.splitlines() == [
-        "step 2 check",
-        "step 3 inspect tui.py",
-        "step 5 edit line 42",
-        "step 6 run make check",
-        "step 7 verify output",
-    ]
+    assert "- Inspected tui.py" in budget_state.last_cutoff_digest
 
     assert detector_cap.action is not None and not isinstance(detector_cap.action, str)
     with pytest.raises(ModelRetry):
@@ -292,6 +299,13 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
             ),
         )
     assert budget_state.last_cutoff_digest is None
+    assert budget_state.force_zero_temperature is True
+    temp_cap = AdaptiveToolTemperature(
+        tool_temperature=0.2, default_temperature=0.6, budget_state=budget_state
+    )
+    assert temp_cap.get_model_settings()(ctx).get("temperature") == 0.0
+    assert budget_state.force_zero_temperature is False
+
     assert ctx.pending_messages is not None
     enqueued = [
         part.content
@@ -300,8 +314,45 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
         for part in msg.parts
         if isinstance(part, SystemPromptPart)
     ]
-    assert any("Concluding notes before cutoff:" in text for text in enqueued)
-    assert any("step 7 verify output" in text for text in enqueued)
+    assert any("## What were you thinking before you were interrupted" in t for t in enqueued)
+    assert any("## Files you have already edited" in t and "src/tui.py" in t for t in enqueued)
+    assert any(
+        "## What you have done already" in t and "edit_file src/tui.py" in t for t in enqueued
+    )
+    assert len(statuses) == 2
+
+
+@pytest.mark.anyio
+async def test_thinking_cutoff_falls_back_to_tail_digest_when_summarizer_fails() -> None:
+    from pydantic_ai_harness.detect_loops import StreamSample
+
+    def failing_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        raise RuntimeError("offline")
+
+    budget_state = ThinkingBudgetState()
+    detector = ThinkingBudgetDetector(max_thinking_tokens=5, budget_state=budget_state)
+    ctx = RunContext(
+        deps=None,
+        model=FunctionModel(failing_model),
+        usage=RunUsage(),
+        messages=[ModelRequest(parts=[UserPromptPart("hi")])],
+        pending_messages=[],
+    )
+    thinking = "step 1 explore\nstep 2 check\nstep 3 inspect tui.py\n"
+    rep = await detector.detect(
+        ctx,
+        StreamSample(
+            channel="thinking",
+            tool_name=None,
+            text=thinking,
+            new_chars=len(thinking),
+            total_chars=len(thinking),
+        ),
+    )
+    assert rep is not None
+    assert budget_state.last_cutoff_digest is not None
+    assert "step 3 inspect tui.py" in budget_state.last_cutoff_digest
 
 
 @pytest.mark.anyio

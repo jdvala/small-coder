@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import contextlib
 import json
 import tomllib
@@ -14,6 +15,7 @@ from typing import Any
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapToolExecuteHandler
+from pydantic_ai.direct import model_request
 from pydantic_ai.exceptions import ModelRetry, ToolFailed, ToolRetryError, UnexpectedModelBehavior
 from pydantic_ai.messages import (
     BaseToolReturnPart,
@@ -23,6 +25,7 @@ from pydantic_ai.messages import (
     ToolCallPart,
     UserPromptPart,
 )
+from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, ThinkingLevel
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
 from pydantic_ai_harness.adaptive_reasoning import AdaptiveReasoning
@@ -60,10 +63,95 @@ _IN_RESPONSE_PATTERNS = frozenset(
 
 @dataclass
 class ThinkingBudgetState:
-    """Tracks post-cutoff thinking suppression and concluding digest across retries."""
+    """Tracks post-cutoff thinking suppression, summary digest, and completed actions."""
 
     suppress_next_thinking: bool = False
+    force_zero_temperature: bool = False
     last_cutoff_digest: str | None = None
+    edited_files: list[str] = field(default_factory=list)
+    recent_actions: list[str] = field(default_factory=list)
+
+    def record_action(self, tool_name: str, args: dict[str, Any]) -> None:
+        """Record completed file edits and tool actions for recovery prompts."""
+        if tool_name in ("edit_file", "write_file"):
+            path = args.get("path")
+            if isinstance(path, str) and path:
+                if path not in self.edited_files:
+                    self.edited_files.append(path)
+                self._push_action(f"{tool_name} {path}")
+        elif tool_name == "read_file":
+            path = args.get("path")
+            if isinstance(path, str) and path:
+                self._push_action(f"read_file {path}")
+        elif tool_name == "run_command":
+            command = args.get("command")
+            if isinstance(command, str) and command.strip():
+                snippet = " ".join(command.split())[:60]
+                self._push_action(f"run_command `{snippet}`")
+
+    def _push_action(self, entry: str) -> None:
+        self.recent_actions.append(entry)
+        if len(self.recent_actions) > 8:
+            del self.recent_actions[:-8]
+
+
+@dataclass
+class ThinkingActionTracker(AbstractCapability[AgentDepsT]):
+    """Record completed tool calls into `ThinkingBudgetState`."""
+
+    budget_state: ThinkingBudgetState
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[AgentDepsT],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        del ctx, call
+        self.budget_state.record_action(tool_def.name, args)
+        return result
+
+
+async def _summarize_interrupted_thinking(
+    ctx: RunContext[Any],
+    thinking_text: str,
+    *,
+    on_status: Callable[[str], None] | None = None,
+) -> str:
+    """Summarize interrupted thinking into <=5 bullet points, falling back on tail digest."""
+    if on_status is not None:
+        on_status("Thinking budget reached — summarizing thoughts...")
+    cleaned = thinking_text.replace("<think>", "").replace("</think>", "").strip()
+    if not cleaned:
+        return ""
+    snippet = cleaned[-6_000:]
+    prompt = (
+        "Summarize the following interrupted reasoning in at most 5 concise bullet points "
+        "('- ...') capturing what was concluded and the immediate next step. "
+        "Do not add preamble.\n\n"
+        f"{snippet}"
+    )
+    if not isinstance(ctx.model, Model):
+        return _extract_thinking_digest(cleaned)
+    try:
+        response = await asyncio.wait_for(
+            model_request(
+                ctx.model,
+                [ModelRequest.user_text_prompt(prompt)],
+                model_settings=ModelSettings(temperature=0.0, max_tokens=220, thinking=False),
+            ),
+            timeout=15.0,
+        )
+        summary = (response.text or "").strip()
+        if summary:
+            lines = [line.strip() for line in summary.splitlines() if line.strip()][:5]
+            return "\n".join(lines)[:600]
+    except Exception:  # noqa: BLE001
+        pass
+    return _extract_thinking_digest(cleaned)
 
 
 def _extract_thinking_digest(text: str, *, max_lines: int = 5, max_chars: int = 500) -> str:
@@ -102,6 +190,7 @@ class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
 
     max_thinking_tokens: int = 1_000
     budget_state: ThinkingBudgetState | None = None
+    on_status: Callable[[str], None] | None = None
 
     async def detect(self, ctx: RunContext[AgentDepsT], sample: StreamSample) -> Repetition | None:
         repeated = await super().detect(ctx, sample)
@@ -112,40 +201,65 @@ class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT]):
         max_chars = self.max_thinking_tokens * _CHARS_PER_TOKEN
         if sample.channel == "thinking" and sample.total_chars > max_chars:
             if self.budget_state is not None:
-                self.budget_state.last_cutoff_digest = _extract_thinking_digest(sample.text)
+                self.budget_state.last_cutoff_digest = await _summarize_interrupted_thinking(
+                    ctx, sample.text, on_status=self.on_status
+                )
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
         if sample.channel == "text" and _unclosed_think_chars(sample.text) > max_chars:
             if self.budget_state is not None:
                 start = sample.text.rfind("<think>")
                 raw_think = sample.text[start + len("<think>") :] if start >= 0 else sample.text
-                self.budget_state.last_cutoff_digest = _extract_thinking_digest(raw_think)
+                self.budget_state.last_cutoff_digest = await _summarize_interrupted_thinking(
+                    ctx, raw_think, on_status=self.on_status
+                )
             snippet = sample.text[-80:].strip() or "thinking budget exceeded"
             return Repetition(text=snippet, count=1)
         return None
 
 
-def _make_loop_handler(budget_state: ThinkingBudgetState | None):
+def _build_interrupted_recovery_prompt(budget_state: ThinkingBudgetState | None) -> str:
+    digest = budget_state.last_cutoff_digest if budget_state is not None else None
+    if budget_state is not None:
+        budget_state.last_cutoff_digest = None
+    edited = (
+        "\n".join(f"- {path}" for path in budget_state.edited_files)
+        if budget_state is not None and budget_state.edited_files
+        else "- None yet."
+    )
+    actions = (
+        "\n".join(f"- {action}" for action in budget_state.recent_actions)
+        if budget_state is not None and budget_state.recent_actions
+        else "- No tool actions yet."
+    )
+    summary_block = digest or "- Thinking exceeded the budget before reaching a conclusion."
+    return (
+        "## What were you thinking before you were interrupted\n"
+        f"{summary_block}\n\n"
+        "## Files you have already edited\n"
+        f"{edited}\n\n"
+        "## What you have done already\n"
+        f"{actions}\n\n"
+        "Thinking is now turned off and temperature is 0. "
+        "Take concrete action immediately (call a tool or give a concise final answer) "
+        "without deliberating."
+    )
+
+
+def _make_loop_handler(
+    budget_state: ThinkingBudgetState | None,
+    *,
+    on_status: Callable[[str], None] | None = None,
+):
     def handle(ctx: RunContext[Any], loop: DetectedLoop) -> None:
         """Interrupt overthinking and repeated-action loops with clear course correction."""
         if loop.pattern == "repeated_thinking" and loop.count == 1:
-            digest: str | None = None
             if budget_state is not None:
                 budget_state.suppress_next_thinking = True
-                digest = budget_state.last_cutoff_digest
-                budget_state.last_cutoff_digest = None
-            if digest:
-                prompt = (
-                    "Your previous thinking hit the budget limit. Concluding notes before cutoff:\n"
-                    f"{digest}\n\n"
-                    "Stop deliberating and immediately call a tool or give a concise final answer."
-                )
-            else:
-                prompt = (
-                    "You spent too long thinking without acting. Stop deliberating and "
-                    "immediately call a tool or give a concise final answer."
-                )
-            ctx.enqueue(SystemPromptPart(content=prompt))
+                budget_state.force_zero_temperature = True
+            if on_status is not None:
+                on_status("Thinking interrupted — switching to thinking=off, temp=0...")
+            ctx.enqueue(SystemPromptPart(content=_build_interrupted_recovery_prompt(budget_state)))
             raise ModelRetry("Thinking budget exceeded; take concrete action now.")
 
         ctx.enqueue(SystemPromptPart(content=loop.message))
@@ -190,6 +304,7 @@ def build_loop_detector(
     max_thinking_tokens: int,
     *,
     budget_state: ThinkingBudgetState | None = None,
+    on_status: Callable[[str], None] | None = None,
 ) -> DetectLoops[Any]:
     """Create `DetectLoops` configured for small-model overthinking and loop recovery."""
     return DetectLoops(
@@ -200,8 +315,9 @@ def build_loop_detector(
         stream_detector=ThinkingBudgetDetector(
             max_thinking_tokens=max_thinking_tokens,
             budget_state=budget_state,
+            on_status=on_status,
         ),
-        action=_make_loop_handler(budget_state),
+        action=_make_loop_handler(budget_state, on_status=on_status),
     )
 
 
@@ -418,9 +534,13 @@ class AdaptiveToolTemperature(AbstractCapability[AgentDepsT]):
 
     tool_temperature: float = 0.2
     default_temperature: float | None = 0.6
+    budget_state: ThinkingBudgetState | None = None
 
     def get_model_settings(self) -> Callable[[RunContext[AgentDepsT]], ModelSettings]:
         def resolve(ctx: RunContext[AgentDepsT]) -> ModelSettings:
+            if self.budget_state is not None and self.budget_state.force_zero_temperature:
+                self.budget_state.force_zero_temperature = False
+                return ModelSettings(temperature=0.0)
             last_req = next(
                 (msg for msg in reversed(ctx.messages) if isinstance(msg, ModelRequest)),
                 None,
