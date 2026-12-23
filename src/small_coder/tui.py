@@ -1899,9 +1899,15 @@ class FullScreenTUI:
         compacted, removed = compact_history(self.history, self.settings)
         if removed == 0:
             self.transcript.add_notice("Nothing to compact.", tone="dim")
-        else:
-            self.history = compacted
-            self.transcript.add_notice(f"Compacted {removed} message(s).", tone="dim")
+            return
+        self.history = compacted
+        est_chars = sum(
+            len(str(getattr(part, "content", "")))
+            for msg in compacted
+            for part in getattr(msg, "parts", ())
+        )
+        self.status.last_context_tokens = est_chars // 4
+        self.transcript.add_notice(f"Compacted {removed} message(s)/tool result(s).", tone="dim")
 
     def _persist_session(self) -> None:
         """Write the active session to disk, creating an id on first save."""

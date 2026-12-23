@@ -1012,7 +1012,7 @@ def test_compact_command_shrinks_history_and_adds_notice(tmp_path: Path) -> None
     tui._handle_slash("/compact")
 
     assert len(tui.history) == 3
-    assert "Compacted 3 message(s)." in tui.transcript.entries[-1].text
+    assert "Compacted 3 message(s)/tool result(s)." in tui.transcript.entries[-1].text
 
 
 def test_guard_notice_rolls_updates_and_expands_details_on_click(tmp_path: Path) -> None:

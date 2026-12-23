@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Awaitable, Callable, Mapping, MutableSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,13 @@ from pydantic_ai.capabilities import (
     HandleDeferredToolCalls,
     RetryOnModelErrors,
 )
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolCallPart, UserPromptPart
+from pydantic_ai.messages import (
+    BaseToolReturnPart,
+    ModelMessage,
+    ModelRequest,
+    ToolCallPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
@@ -513,28 +519,64 @@ def default_agent_retries(settings: AppSettings) -> int:
     return 10 if settings.harness.detect_loops else 2
 
 
+def _clear_old_tool_results(
+    messages: list[ModelMessage], keep_recent: int
+) -> tuple[list[ModelMessage], int]:
+    """Replace older `BaseToolReturnPart` payloads with `[compacted]`."""
+    positions: list[tuple[int, int]] = [
+        (msg_idx, part_idx)
+        for msg_idx, msg in enumerate(messages)
+        if isinstance(msg, ModelRequest)
+        for part_idx, part in enumerate(msg.parts)
+        if isinstance(part, BaseToolReturnPart) and len(str(part.content)) > 120
+    ]
+    if len(positions) <= keep_recent:
+        return list(messages), 0
+    to_clear = set(positions[: len(positions) - keep_recent])
+    cleared = 0
+    updated: list[ModelMessage] = []
+    for msg_idx, msg in enumerate(messages):
+        if not isinstance(msg, ModelRequest):
+            updated.append(msg)
+            continue
+        new_parts = list(msg.parts)
+        changed = False
+        for part_idx, part in enumerate(new_parts):
+            if (msg_idx, part_idx) in to_clear and isinstance(part, BaseToolReturnPart):
+                new_parts[part_idx] = replace(part, content="[compacted]")
+                cleared += 1
+                changed = True
+        updated.append(replace(msg, parts=new_parts) if changed else msg)
+    return updated, cleared
+
+
 def compact_history(
     messages: list[ModelMessage],
     settings: AppSettings,
 ) -> tuple[list[ModelMessage], int]:
-    """Compact conversation history without leaving orphaned tool-return parts."""
+    """Compact older tool results and message turns without breaking tool-call pairs."""
     keep_messages = settings.harness.keep_messages
-    if len(messages) <= keep_messages:
-        return list(messages), 0
+    keep_pairs = settings.harness.keep_pairs
+    working = list(messages)
+    removed = 0
 
-    cut = len(messages) - keep_messages
-    while cut < len(messages):
-        msg = messages[cut]
-        if isinstance(msg, ModelRequest) and any(
-            isinstance(part, UserPromptPart) for part in msg.parts
-        ):
-            break
-        cut += 1
+    if len(working) > keep_messages:
+        cut = len(working) - keep_messages
+        while cut < len(working):
+            msg = working[cut]
+            if isinstance(msg, ModelRequest) and any(
+                isinstance(part, UserPromptPart) for part in msg.parts
+            ):
+                break
+            cut += 1
+        if 0 < cut < len(working):
+            removed += cut
+            working = working[cut:]
 
-    if cut == 0 or cut >= len(messages):
-        return list(messages), 0
-    compacted = list(messages[cut:])
-    return compacted, len(messages) - len(compacted)
+    working, cleared = _clear_old_tool_results(working, keep_pairs)
+    if removed == 0 and cleared == 0 and keep_pairs > 2:
+        working, cleared = _clear_old_tool_results(working, 2)
+    return working, removed + cleared
 
 
 def build_agent(
