@@ -50,6 +50,7 @@ from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
     ModelMessage,
+    ModelResponse,
     ModelResponseRejectedEvent,
     PartDeltaEvent,
     PartStartEvent,
@@ -318,6 +319,16 @@ def format_sandbox_label(settings: SandboxSettings, ref: WorkspaceRef | None) ->
     if len(short_id) > 10:
         short_id = short_id[:10]
     return f"{ref.provider}:{short_id}"
+
+
+def _current_context_tokens(messages: list[ModelMessage], fallback_tokens: int) -> int:
+    """Return the latest request's context size rather than cumulative turn tokens."""
+    for msg in reversed(messages):
+        if isinstance(msg, ModelResponse):
+            usage = getattr(msg, "usage", None)
+            if usage is not None and usage.input_tokens:
+                return usage.input_tokens + usage.output_tokens
+    return fallback_tokens
 
 
 @dataclass
@@ -1663,9 +1674,11 @@ class FullScreenTUI:
             elapsed = time.perf_counter() - started
             self.status.session_usage.incr(result.usage)
             usage = result.usage
-            self.status.last_context_tokens = usage.input_tokens
-            self.status.last_turn_summary = format_usage_summary(usage, elapsed)
             self.history = list(result.all_messages())
+            self.status.last_context_tokens = _current_context_tokens(
+                self.history, usage.input_tokens
+            )
+            self.status.last_turn_summary = format_usage_summary(usage, elapsed)
             self._persist_session()
         finally:
             self._finish_turn()

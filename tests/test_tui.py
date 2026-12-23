@@ -1051,3 +1051,23 @@ def test_guard_notice_rolls_updates_and_expands_details_on_click(tmp_path: Path)
     expanded = "\n".join("".join(f[1] for f in line) for line in tui.transcript.render_lines())
     assert "Bullet 1" in expanded
     assert "Bullet 2" in expanded
+
+
+def test_current_context_tokens_uses_last_response_not_cumulative_sum() -> None:
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+    from pydantic_ai.usage import RequestUsage
+
+    from small_coder.tui import _current_context_tokens
+
+    messages = [
+        ModelRequest(parts=[UserPromptPart("step 1")]),
+        ModelResponse(
+            parts=[TextPart("ok 1")], usage=RequestUsage(input_tokens=10_000, output_tokens=200)
+        ),
+        ModelRequest(parts=[UserPromptPart("step 2")]),
+        ModelResponse(
+            parts=[TextPart("ok 2")], usage=RequestUsage(input_tokens=18_000, output_tokens=500)
+        ),
+    ]
+    assert _current_context_tokens(messages, fallback_tokens=140_000) == 18_500
+    assert _current_context_tokens([], fallback_tokens=1_200) == 1_200
