@@ -27,7 +27,7 @@ class AgentSettings(BaseModel):
     context_window: int = Field(default=32_768, gt=0)
     temperature: float | None = Field(default=0.6, ge=0.0, le=2.0)
     tool_temperature: float | None = Field(default=0.2, ge=0.0, le=2.0)
-    max_tokens: int | None = Field(default=4_096, gt=0)
+    max_tokens: int | None = Field(default=16_384, gt=0)
     thinking: ThinkingLevel = "low"
     adaptive_reasoning: bool = True
     deliberate_thinking: ThinkingLevel = "low"
