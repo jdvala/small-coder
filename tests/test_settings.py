@@ -123,3 +123,11 @@ def test_no_permission_yolo_label() -> None:
     harness = HarnessSettings()
     assert harness.max_read_lines == 250
     assert harness.max_read_chars == 12_000
+    assert harness.repeated_tool_threshold == 2
+
+
+def test_repeated_tool_threshold_is_configurable(tmp_path: Path) -> None:
+    toml_path = tmp_path / "small-coder.toml"
+    toml_path.write_text("[harness]\nrepeated_tool_threshold = 0\n", encoding="utf-8")
+    settings = load_settings(config_file=toml_path)
+    assert settings.harness.repeated_tool_threshold == 0

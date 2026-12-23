@@ -576,3 +576,88 @@ def test_repo_symbol_map_summarizes_symbols_and_skips_ignored(tmp_path: Path) ->
     ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
     text = fn(ctx)
     assert text is not None and "Repository symbol map" in text
+
+
+@pytest.mark.anyio
+async def test_repeated_tool_guard_interrupts_consecutive_identical_calls() -> None:
+    from pydantic_ai.messages import ThinkingPart, ToolReturnPart
+
+    from small_coder.small_model import RepeatedToolGuard
+
+    statuses: list[str] = []
+    budget_state = ThinkingBudgetState()
+    guard = RepeatedToolGuard(threshold=2, budget_state=budget_state, on_status=statuses.append)
+
+    def summary_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        return ModelResponse(
+            parts=[TextPart("- Kept re-reading a.py\n- Next: edit a.py or run pytest")]
+        )
+
+    messages: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("Fix a.py")]),
+        ModelResponse(
+            parts=[
+                ThinkingPart(content="First I should inspect a.py."),
+                ToolCallPart(tool_name="read_file", args={"path": "a.py"}, tool_call_id="c1"),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(tool_name="read_file", content="def f(): pass", tool_call_id="c1")
+            ]
+        ),
+        ModelResponse(
+            parts=[
+                ThinkingPart(content="Let me read a.py again."),
+                ToolCallPart(tool_name="read_file", args={"path": "a.py"}, tool_call_id="c2"),
+            ]
+        ),
+    ]
+    ctx = RunContext(
+        deps=None, model=FunctionModel(summary_model), usage=RunUsage(), messages=messages
+    )
+    call = ToolCallPart(tool_name="read_file", args={"path": "a.py"}, tool_call_id="c2")
+    tool_def = ToolDefinition(name="read_file")
+
+    # First call passes through
+    assert await guard.before_tool_execute(
+        ctx, call=call, tool_def=tool_def, args={"path": "a.py"}
+    ) == {"path": "a.py"}
+
+    # Second consecutive identical call triggers ModelRetry with summary & status
+    with pytest.raises(ModelRetry) as exc_info:
+        await guard.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
+
+    msg = exc_info.value.message
+    assert "## Repeated action detected" in msg
+    assert "## What you were thinking (last 2 turns)" in msg
+    assert "- Kept re-reading a.py" in msg
+    assert "## Last 2 tool calls & results" in msg
+    assert "read_file (a.py)" in msg
+    assert budget_state.suppress_next_thinking is True
+    assert budget_state.force_zero_temperature is True
+    assert len(statuses) == 1
+    assert "Repeated read_file (a.py)" in statuses[0]
+
+
+@pytest.mark.anyio
+async def test_repeated_tool_guard_allows_distinct_spans_and_threshold_zero() -> None:
+    from small_coder.small_model import RepeatedToolGuard
+
+    ctx = _dummy_ctx()
+    guard = RepeatedToolGuard(threshold=2)
+    tool_def = ToolDefinition(name="read_file")
+    call = ToolCallPart(tool_name="read_file", args={"path": "a.py"})
+
+    await guard.before_tool_execute(
+        ctx, call=call, tool_def=tool_def, args={"path": "a.py", "start_line": 1, "end_line": 50}
+    )
+    # Different line range on same file does NOT trigger repeat guard
+    await guard.before_tool_execute(
+        ctx, call=call, tool_def=tool_def, args={"path": "a.py", "start_line": 51, "end_line": 100}
+    )
+
+    disabled = RepeatedToolGuard(threshold=0)
+    await disabled.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
+    await disabled.before_tool_execute(ctx, call=call, tool_def=tool_def, args={"path": "a.py"})
