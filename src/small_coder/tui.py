@@ -599,7 +599,7 @@ def _safeguards_lines(settings: AppSettings) -> list[StyledLine]:
         (
             "safeguards.dim",
             f" ▎   model={agent.model} · temp={agent.temperature} · "
-            f"max_thinking_chars={agent.max_thinking_chars} · retries={retries}",
+            f"max_thinking_tokens={agent.max_thinking_tokens} · retries={retries}",
         ),
         ("safeguards.dim", ""),
         ("safeguards.section", " ▎ 1. Strict 4-Tool Surface"),
@@ -618,7 +618,7 @@ def _safeguards_lines(settings: AppSettings) -> list[StyledLine]:
         (
             "safeguards.body",
             " ▎   • ThinkingBudgetDetector watches both thinking and <think> text streams, "
-            f"interrupts past {agent.max_thinking_chars} chars, and forces "
+            f"interrupts past {agent.max_thinking_tokens} tokens, and forces "
             "thinking=False on retry.",
         ),
         (

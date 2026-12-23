@@ -434,7 +434,7 @@ def build_capabilities(
         )
     if harness.detect_loops:
         capabilities.append(
-            build_loop_detector(settings.agent.max_thinking_chars, budget_state=budget_state)
+            build_loop_detector(settings.agent.max_thinking_tokens, budget_state=budget_state)
         )
     if harness.repair_tool_arguments:
         capabilities.append(RepairToolArguments())

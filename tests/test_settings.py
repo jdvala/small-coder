@@ -70,7 +70,7 @@ def test_toml_loading_and_env_precedence(tmp_path: Path, monkeypatch: pytest.Mon
         """
 [agent]
 model = "ollama:qwen4:32b"
-max_thinking_chars = 4000
+max_thinking_tokens = 1500
 
 [sandbox]
 backend = "docker"
@@ -86,10 +86,17 @@ allow = ["Bash(pytest:*)"]
 
     settings = load_settings(config_file=toml_path)
     assert settings.agent.model == "ollama:qwen4:32b"
-    assert settings.agent.max_thinking_chars == 4_000
+    assert settings.agent.max_thinking_tokens == 1_500
     assert settings.sandbox.backend == "docker"
     assert settings.permissions.mode == "auto"
     assert settings.permissions.allow == ["Bash(pytest:*)"]
+
+
+def test_legacy_max_thinking_chars_migrates_to_tokens(tmp_path: Path) -> None:
+    toml_path = tmp_path / "legacy.toml"
+    toml_path.write_text("[agent]\nmax_thinking_chars = 4000\n", encoding="utf-8")
+    settings = load_settings(config_file=toml_path)
+    assert settings.agent.max_thinking_tokens == 1_000
 
 
 def test_load_settings_missing_toml_raises(tmp_path: Path) -> None:

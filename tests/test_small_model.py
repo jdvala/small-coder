@@ -44,7 +44,7 @@ def _dummy_ctx() -> RunContext[Any]:
 
 @pytest.mark.anyio
 async def test_thinking_budget_detector_flags_non_repeating_overthinking() -> None:
-    detector = ThinkingBudgetDetector(max_thinking_chars=100)
+    detector = ThinkingBudgetDetector(max_thinking_tokens=25)
     sample = StreamSample(
         channel="thinking",
         text="Step 1: analyze module structure carefully. " * 4,
@@ -59,7 +59,7 @@ async def test_thinking_budget_detector_flags_non_repeating_overthinking() -> No
 
 @pytest.mark.anyio
 async def test_thinking_budget_detector_allows_short_thinking() -> None:
-    detector = ThinkingBudgetDetector(max_thinking_chars=500)
+    detector = ThinkingBudgetDetector(max_thinking_tokens=125)
     sample = StreamSample(
         channel="thinking",
         text="I will read src/main.py first.",
@@ -95,7 +95,7 @@ def test_loop_detector_interrupts_overthinking_and_retries() -> None:
 
     agent = Agent(
         FunctionModel(model_fn),
-        capabilities=[build_loop_detector(max_thinking_chars=60)],
+        capabilities=[build_loop_detector(max_thinking_tokens=15)],
     )
     result = agent.run_sync("Fix the bug")
     assert result.output == "done"
@@ -123,7 +123,7 @@ async def test_loop_detector_interrupts_streaming_overthinking() -> None:
 
     agent = Agent(
         FunctionModel(stream_function=stream_fn),
-        capabilities=[build_loop_detector(max_thinking_chars=60)],
+        capabilities=[build_loop_detector(max_thinking_tokens=15)],
     )
     result = await agent.run("Fix the bug", event_stream_handler=drain_events)
     assert result.output == "done"
@@ -167,7 +167,7 @@ async def test_set_tool_strict_updates_unset_tools_only() -> None:
 
 @pytest.mark.anyio
 async def test_thinking_budget_detector_catches_unclosed_think_tags_in_text() -> None:
-    detector = ThinkingBudgetDetector(max_thinking_chars=20)
+    detector = ThinkingBudgetDetector(max_thinking_tokens=5)
     ctx = RunContext(
         deps=None,
         model=TestModel(),
@@ -200,7 +200,7 @@ async def test_thinking_budget_detector_catches_unclosed_think_tags_in_text() ->
 @pytest.mark.anyio
 async def test_overthinking_retry_forces_thinking_false_on_next_request() -> None:
     budget_state = ThinkingBudgetState()
-    detector_cap = build_loop_detector(max_thinking_chars=10, budget_state=budget_state)
+    detector_cap = build_loop_detector(max_thinking_tokens=3, budget_state=budget_state)
     adaptive_cap = build_adaptive_reasoning(
         AgentSettings(deliberate_thinking="low", routine_thinking=False),
         budget_state=budget_state,
@@ -237,8 +237,8 @@ async def test_thinking_cutoff_digest_carries_five_concluding_lines_to_retry() -
     from pydantic_ai_harness.detect_loops import StreamSample
 
     budget_state = ThinkingBudgetState()
-    detector = ThinkingBudgetDetector(max_thinking_chars=20, budget_state=budget_state)
-    detector_cap = build_loop_detector(max_thinking_chars=20, budget_state=budget_state)
+    detector = ThinkingBudgetDetector(max_thinking_tokens=5, budget_state=budget_state)
+    detector_cap = build_loop_detector(max_thinking_tokens=5, budget_state=budget_state)
     ctx = RunContext(
         deps=None,
         model=TestModel(),
