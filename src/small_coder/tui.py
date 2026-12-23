@@ -81,6 +81,13 @@ from small_coder.agent import (
     build_workspace_ref_destroyer,
     build_workspace_ref_syncer,
 )
+from small_coder.diagnostics import (
+    LiveInspectServer,
+    TraceRecorder,
+    default_run_dir,
+    read_recent_trace,
+    summarize_history,
+)
 from small_coder.display import format_token_count, format_tool_args, format_usage_summary
 from small_coder.permissions import (
     ApprovalOutcome,
@@ -1040,6 +1047,7 @@ class FullScreenTUI:
         permission_state: PermissionSessionState | None = None,
         remembered: set[RememberedApproval] | None = None,
         sessions_dir: Path | None = None,
+        run_dir: Path | None = None,
     ) -> None:
         self.settings = settings
         self.permission_state = permission_state or PermissionSessionState()
@@ -1050,6 +1058,17 @@ class FullScreenTUI:
         self.history: list[ModelMessage] = []
         self.session_id: str | None = None
         self.sessions_dir: Path | None = sessions_dir
+        effective_run_dir = (
+            run_dir
+            if run_dir is not None
+            else (sessions_dir.parent / "run" if sessions_dir is not None else default_run_dir())
+        )
+        self._trace = TraceRecorder.for_pid(effective_run_dir)
+        self._inspect_server = LiveInspectServer(
+            effective_run_dir / f"inspect-{os.getpid()}.sock",
+            self.inspect_snapshot,
+            run_dir=effective_run_dir,
+        )
         self.agent: Agent[Any, str] | None = None
         self.limits: UsageLimits = build_usage_limits(settings.harness)
         self.approver: PromptApprover = self._make_approver()
@@ -1654,6 +1673,7 @@ class FullScreenTUI:
             return
         started = time.perf_counter()
         token = self._current_token
+        self._trace.record("turn_start", prompt=prompt[:240], history_len=len(self.history))
         try:
             result = await agent.run(
                 prompt,
@@ -1664,13 +1684,16 @@ class FullScreenTUI:
                 workspace=self.status.active_workspace_ref,
             )
         except (RunCancelled, asyncio.CancelledError):
+            self._trace.record("turn_cancelled")
             self.transcript.add_notice("Turn cancelled (Esc).", tone="ok")
         except (ModelAPIError, UsageLimitExceeded, UserError, PluginError) as exc:
-            self.transcript.add_notice(_error_text(exc, self.settings), tone="error")
+            err_msg = _error_text(exc, self.settings)
+            self._trace.record("turn_error", error=err_msg)
+            self.transcript.add_notice(err_msg, tone="error")
         except Exception as exc:
-            self.transcript.add_notice(
-                f"Unexpected error: {type(exc).__name__}: {exc}", tone="error"
-            )
+            err_msg = f"{type(exc).__name__}: {exc}"
+            self._trace.record("turn_error", error=err_msg)
+            self.transcript.add_notice(f"Unexpected error: {err_msg}", tone="error")
         else:
             elapsed = time.perf_counter() - started
             self.status.session_usage.incr(result.usage)
@@ -1680,6 +1703,13 @@ class FullScreenTUI:
                 self.history, usage.input_tokens
             )
             self.status.last_turn_summary = format_usage_summary(usage, elapsed)
+            self._trace.record(
+                "turn_end",
+                elapsed_s=round(elapsed, 2),
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                context_tokens=self.status.last_context_tokens,
+            )
             self._persist_session()
         finally:
             self._finish_turn()
@@ -1731,6 +1761,18 @@ class FullScreenTUI:
         )
         try:
             async for event in events:
+                if isinstance(event, FunctionToolCallEvent):
+                    self._trace.record(
+                        "tool_call",
+                        tool=event.part.tool_name,
+                        args=str(event.part.args)[:200],
+                    )
+                elif isinstance(event, FunctionToolResultEvent):
+                    self._trace.record(
+                        "tool_result",
+                        tool=event.part.tool_name,
+                        preview=str(getattr(event.part, "content", ""))[:200],
+                    )
                 _dispatch_stream_event(display, event)
         finally:
             self._cancel_stream_refresh()
@@ -1742,6 +1784,7 @@ class FullScreenTUI:
         self._refresh()
 
     def _on_sandbox_status(self, message: str) -> None:
+        self._trace.record("sandbox_status", message=message)
         if self._sandbox_notice is not None and self._sandbox_notice in self.transcript.entries:
             self._sandbox_notice.text = message
         else:
@@ -1764,6 +1807,7 @@ class FullScreenTUI:
         self._refresh()
 
     def _on_guard_event(self, summary: str, details: str) -> None:
+        self._trace.record("guard", summary=summary, details=details[:400])
         self.status.live_status = summary
         self._upsert_guard_notice(summary, details)
         self._refresh()
@@ -2062,9 +2106,65 @@ class FullScreenTUI:
             logging.captureWarnings(False)
             root.removeHandler(handler)
 
+    def inspect_snapshot(self, section: str = "all") -> dict[str, Any]:
+        """Return a read-only JSON-serializable snapshot for live debugging."""
+        ref = self.status.active_workspace_ref
+        state = {
+            "live": True,
+            "pid": os.getpid(),
+            "busy": self._busy,
+            "live_status": self.status.live_status,
+            "session_id": self.session_id,
+            "model": self.settings.agent.model,
+            "backend": self.settings.sandbox.backend,
+            "working_dir": str(self.settings.sandbox.working_dir),
+            "context_tokens": self.status.last_context_tokens,
+            "context_window": self.settings.agent.context_window,
+            "history_len": len(self.history),
+            "session_usage": {
+                "input_tokens": self.status.session_usage.input_tokens,
+                "output_tokens": self.status.session_usage.output_tokens,
+                "requests": self.status.session_usage.requests,
+                "tool_calls": self.status.session_usage.tool_calls,
+            },
+            "sandbox_ref": {"provider": ref.provider, "id": ref.id} if ref is not None else None,
+        }
+        if section == "state":
+            return {"state": state}
+        if section == "transcript":
+            return {"transcript": self._transcript_snapshot()}
+        if section == "history":
+            return {"history": summarize_history(self.history)}
+        if section == "trace":
+            return {"trace": read_recent_trace(self._trace.path, limit=40)}
+        return {
+            "state": state,
+            "transcript": self._transcript_snapshot(),
+            "history": summarize_history(self.history),
+            "trace": read_recent_trace(self._trace.path, limit=30),
+        }
+
+    def _transcript_snapshot(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "kind": entry.kind,
+                "title": entry.title,
+                "tool_name": entry.tool_name,
+                "text": entry.text[:200],
+                "body": entry.body[:300],
+                "ok": entry.ok,
+                "exit_code": entry.exit_code,
+            }
+            for entry in self.transcript.entries[-30:]
+        ]
+
     async def run(self) -> None:
-        with self._capture_tui_logs():
-            await self.app.run_async()
+        await self._inspect_server.start()
+        try:
+            with self._capture_tui_logs():
+                await self.app.run_async()
+        finally:
+            await self._inspect_server.stop()
 
 
 async def run_fullscreen_repl(

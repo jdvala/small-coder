@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -157,6 +158,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug",
         action="store_true",
         help="Enable debug logging to --log-file (or stderr when omitted).",
+    )
+    parser.add_argument(
+        "--inspect",
+        nargs="?",
+        const="all",
+        default=None,
+        choices=("all", "state", "transcript", "history", "trace"),
+        help="Inspect a running session (or latest trace) as JSON and exit.",
     )
     return parser
 
@@ -586,6 +595,15 @@ async def run_repl(
 
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
     _configure_logging(args)
+    if args.inspect is not None:
+        from small_coder.diagnostics import query_live_instance, read_recent_trace
+
+        snapshot = await query_live_instance(section=args.inspect)
+        if snapshot is None:
+            snapshot = {"live": False, "trace": read_recent_trace(limit=40)}
+        console.file.write(json.dumps(snapshot, indent=2, default=str) + "\n")
+        console.file.flush()
+        return 0
     if args.version:
         console.print(f"small-coder {__version__}")
         return 0
