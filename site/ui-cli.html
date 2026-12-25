@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TUI, Theme, CLI &amp; Evals — small-coder</title>
+    <title>TUI, Theme &amp; CLI — small-coder</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -22,7 +22,7 @@
           <a href="tutorials.html">Tutorials</a>
           <a href="api.html">Core API</a>
           <a href="guardrails.html">Guardrails API</a>
-          <a class="is-active" href="ui-cli.html">TUI, CLI &amp; Evals</a>
+          <a class="is-active" href="ui-cli.html">TUI &amp; CLI</a>
         </nav>
         <div class="top-actions">
           <a class="btn" href="index.html">← Overview</a>
@@ -32,9 +32,9 @@
 
     <main>
       <section class="page-hero">
-        <div class="spec-num">FRONTEND, CLI &amp; BENCHMARKS</div>
-        <h1>TUI, Themes, CLI &amp; SWE-bench API.</h1>
-        <p>Complete reference for <code>small_coder.ui</code>, <code>small_coder.cli</code>, and <code>evals</code>.</p>
+        <div class="spec-num">FRONTEND &amp; CLI</div>
+        <h1>TUI, Themes &amp; CLI Reference.</h1>
+        <p>Complete reference for <code>small_coder.ui</code> and <code>small_coder.cli</code>.</p>
       </section>
 
       <section class="spec-section">
@@ -90,30 +90,10 @@
         </div>
       </section>
 
-      <section class="spec-section">
-        <div class="spec-aside">
-          <div class="spec-num">03 / BENCHMARKS</div>
-          <h2><code>evals.swebench</code> &amp; <code>evals.runner</code></h2>
-          <p>Run SWE-bench Lite/Verified inside prebuilt Docker containers or run the local eval suite.</p>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th scope="col">Symbol / Command</th><th scope="col">Signature &amp; Purpose</th></tr>
-            </thead>
-            <tbody>
-              <tr><td><code>DATASET_MAP</code></td><td><code>{"lite": ("SWE-bench/SWE-bench_Lite", "test"), "verified": ("SWE-bench/SWE-bench_Verified", "test")}</code></td></tr>
-              <tr><td><code>DockerContainerBackend</code> / <code>DockerContainerCapability</code></td><td><code>WorkspaceBackend</code> (<code>SupportsCommands</code> + <code>SupportsFilesystem</code>) executing inside <code>/testbed</code> via <code>docker exec</code>.</td></tr>
-              <tr><td><code>solve_instance</code> / <code>run_swebench</code></td><td>Solves instances in prebuilt <code>linux/amd64</code> containers, writes <code>predictions.jsonl</code>, and scores via <code>swebench</code> or <code>--fast-grade</code>.</td></tr>
-              <tr><td><code>evals.runner</code> / <code>make eval</code></td><td>Executes the lightweight local pytest-verified eval tasks in <code>evals/tasks.py</code>.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
     </main>
 
     <footer class="footer">
-      <span>small-coder · TUI, CLI &amp; Evals</span>
+      <span>small-coder · TUI &amp; CLI</span>
       <span><a href="index.html">Back to Overview →</a></span>
     </footer>
     <script type="module" src="app.js"></script>

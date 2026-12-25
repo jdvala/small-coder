@@ -22,7 +22,7 @@
           <a class="is-active" href="tutorials.html">Tutorials</a>
           <a href="api.html">Core API</a>
           <a href="guardrails.html">Guardrails API</a>
-          <a href="ui-cli.html">TUI, CLI &amp; Evals</a>
+          <a href="ui-cli.html">TUI &amp; CLI</a>
         </nav>
         <div class="top-actions">
           <a class="btn" href="api.html">Core API →</a>
@@ -34,7 +34,7 @@
       <section class="page-hero">
         <div class="spec-num">DEVELOPER TUTORIALS</div>
         <h1>Build, extend, and embed small-coder.</h1>
-        <p>Step-by-step guides for running local MLX/Ollama models, writing zero-tool capability plugins, adding custom sandboxes, embedding in Python, and running SWE-bench.</p>
+        <p>Step-by-step guides for running local MLX/Ollama models, writing zero-tool capability plugins, adding custom sandboxes, and embedding in Python.</p>
       </section>
 
       <section class="spec-section">
@@ -153,19 +153,15 @@ asyncio.run(main())</code></pre>
 
       <section class="spec-section">
         <div class="spec-aside">
-          <div class="spec-num">05 / DIAGNOSTICS &amp; EVALS</div>
-          <h2>Inspect Live Runs &amp; Run SWE-bench</h2>
-          <p>Query live TUI sockets or run SWE-bench Lite/Verified with <code>--fast-grade</code>.</p>
+          <div class="spec-num">05 / DIAGNOSTICS</div>
+          <h2>Inspect Live Runs</h2>
+          <p>Query live TUI sockets or inspect JSONL traces.</p>
         </div>
         <div>
           <pre><code># Live inspection (0600 Unix socket + JSONL trace)
 uv run small-coder --debug --log-file run.log
 uv run small-coder --inspect state
-uv run small-coder --inspect trace
-
-# SWE-bench Lite / Verified (fast-grade skips C-extension rebuilds for .py patches)
-uv run --with swebench --with datasets python -m evals.swebench \
-  --dataset lite --config small-coder.mlx.toml --limit 5 --fast-grade</code></pre>
+uv run small-coder --inspect trace</code></pre>
         </div>
       </section>
     </main>
