@@ -20,11 +20,10 @@ function makeTerminalTexture(activeToolIndex) {
   ctx.lineWidth = 2;
   ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
 
-  ctx.font = "600 22px monospace";
+  ctx.font = "500 18px 'JetBrains Mono', monospace";
   ctx.fillStyle = "#e5a93c";
   ctx.fillText(" ▎ ╭─╮  small-coder  v0.1.0", 34, 58);
   ctx.fillStyle = "#9a958c";
-  ctx.font = "400 18px monospace";
   ctx.fillText(" ▎ │❯│  Coding Harness for 20B–35B Local Models", 34, 88);
   ctx.fillText(" ▎ ╰─╯  Tools: read · write · edit · shell", 34, 118);
 
