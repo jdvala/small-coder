@@ -214,14 +214,31 @@ def _ensure_image(image: str) -> None:
     )
     if inspect.returncode == 0:
         return
-    pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, check=False)
+    pull = subprocess.run(
+        ["docker", "pull", "--platform", "linux/amd64", image],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if pull.returncode != 0:
         raise RuntimeError(f"Failed to pull {image}: {pull.stderr.strip()}")
 
 
 def _start_container(image: str) -> str:
     proc = subprocess.run(
-        ["docker", "run", "-d", "--rm", "-w", "/testbed", image, "sleep", "infinity"],
+        [
+            "docker",
+            "run",
+            "-d",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "-w",
+            "/testbed",
+            image,
+            "sleep",
+            "infinity",
+        ],
         capture_output=True,
         text=True,
         check=False,
