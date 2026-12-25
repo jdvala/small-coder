@@ -3,217 +3,264 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>small-coder — Coding Harness, Tutorials &amp; API Docs</title>
+    <title>small-coder — Precision 4-Tool Coding Harness for Local Models</title>
     <meta
       name="description"
-      content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama. Tutorials, Python API docs, CLI reference, and evals."
+      content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama."
     />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <center>
-      <table width="880" border="0" cellpadding="8" cellspacing="0">
-        <tr>
-          <td>
-            <header>
-              <center>
-                <table border="0" cellpadding="0" cellspacing="0">
-                  <tr>
-                    <td align="left">
-                      <pre aria-hidden="true">╭─╮
-│❯│  small-coder
-╰─╯</pre>
-                    </td>
-                  </tr>
-                </table>
-                <p><strong>Coding Harness for 20B–35B Local Models</strong> · <mark>v0.1.0</mark></p>
-                <nav aria-label="Primary">
-                  <a href="#tui">TUI Preview</a> ·
-                  <a href="#tutorials">Tutorials</a> ·
-                  <a href="#features">Features</a> ·
-                  <a href="#api">API Docs</a> ·
-                  <a href="#cli">CLI &amp; Slash</a> ·
-                  <a href="#architecture">Architecture</a> ·
-                  <a href="#config">Config</a> ·
-                  <a href="#evals">Evals</a>
-                </nav>
-              </center>
-              <hr />
-            </header>
+    <div id="scroll-progress" aria-hidden="true"></div>
 
-            <main>
-              <section id="intro">
-                <center>
-                  <h1>A focused 4-tool coding harness built for local models.</h1>
-                  <p>
-                    Smaller local models on MLX and Ollama get stuck in thinking loops, miss
-                    indentation in edits, and overflow context. <strong>small-coder</strong> solves
-                    this with zero-tool capabilities—keeping only
-                    <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, and
-                    <code>run_command</code>.
-                  </p>
-                  <p>
-                    <kbd>uv sync --dev &amp;&amp; uv run small-coder</kbd>
-                    <button
-                      class="copy-btn"
-                      data-copy="uv sync --dev && uv run small-coder"
-                      type="button"
-                    >
-                      Copy
-                    </button>
-                    <button id="open-shortcuts" type="button">Keyboard Shortcuts</button>
-                    <button id="open-builder" type="button">CLI Command Builder</button>
-                  </p>
-                </center>
-              </section>
+    <header class="site-nav">
+      <div class="nav-inner">
+        <a class="brand" href="#top">
+          <span class="brand-mark">❯</span>
+          <span>small-coder</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#tui">TUI</a>
+          <a href="#features">Guardrails</a>
+          <a href="#tutorials">Tutorials</a>
+          <a href="#api">API</a>
+          <a href="#cli">CLI</a>
+          <a href="#evals">SWE-bench</a>
+        </nav>
+        <div class="nav-cta">
+          <button class="btn btn-ghost" id="open-shortcuts" type="button">Shortcuts</button>
+          <button class="btn btn-primary" id="open-builder" type="button">CLI Builder</button>
+        </div>
+      </div>
+    </header>
 
-              <dialog id="shortcuts-dialog">
-                <h3>TUI Keyboard Shortcuts</h3>
-                <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                  <thead>
-                    <tr>
-                      <th align="left">Shortcut</th>
-                      <th align="left">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr><td><kbd>Enter</kbd></td><td>Send prompt (or approve once)</td></tr>
-                    <tr><td><kbd>Ctrl+J</kbd></td><td>Insert newline</td></tr>
-                    <tr><td><kbd>Ctrl+O</kbd></td><td>Expand / collapse tool output and diffs</td></tr>
-                    <tr><td><kbd>Ctrl+T</kbd></td><td>Show / hide thinking blocks</td></tr>
-                    <tr><td><kbd>Ctrl+P</kbd></td><td>Toggle safeguards &amp; capability panel</td></tr>
-                    <tr><td><kbd>Esc</kbd></td><td>Cancel running turn &amp; restore queued prompt</td></tr>
-                  </tbody>
-                </table>
-                <p align="right">
-                  <button id="close-shortcuts" type="button">Close</button>
-                </p>
-              </dialog>
+    <main id="top">
+      <section class="hero">
+        <canvas id="hero-canvas" aria-hidden="true"></canvas>
+        <div class="hero-vignette" aria-hidden="true"></div>
+        <div class="hero-inner">
+          <div class="hero-content">
+            <span class="eyebrow">
+              <span class="pulse-dot"></span>
+              v0.1.0 · 4-Tool Local Model Harness
+            </span>
+            <h1>Small models, <em>surgical</em> execution.</h1>
+            <p class="hero-sub">
+              20B–35B local models on MLX and Ollama get trapped in thinking loops, miss
+              indentation on edits, and blow past context limits. <strong>small-coder</strong>
+              keeps only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>,
+              and <code>run_command</code>—wrapping them in 20+ zero-tool safeguards.
+            </p>
+            <div class="install-bar">
+              <code>uv sync --dev &amp;&amp; uv run small-coder</code>
+              <button
+                class="btn btn-ghost copy-btn"
+                data-copy="uv sync --dev && uv run small-coder"
+                type="button"
+              >
+                Copy
+              </button>
+            </div>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#tutorials">Read Tutorials</a>
+              <a class="btn" href="#api">Explore Python API</a>
+              <a class="btn btn-ghost" href="#tui">Interactive TUI</a>
+            </div>
+          </div>
+        </div>
+        <div class="orbit-hint">3D Core · Drag to orbit · 4-Tool Invariant</div>
+      </section>
 
-              <dialog id="builder-dialog">
-                <h3>Interactive CLI Command Builder</h3>
-                <form id="cmd-builder">
-                  <table border="0" cellpadding="6" cellspacing="0" width="100%">
-                    <tr>
-                      <td><label for="b-model"><strong>Model</strong></label></td>
-                      <td>
-                        <select id="b-model">
-                          <option value="">Default (ollama:qwen4)</option>
-                          <option value="mlx-community/Qwen4-35B-A3B-4bit">MLX Qwen4-35B-A3B-4bit</option>
-                          <option value="ollama:qwen4">ollama:qwen4</option>
-                          <option value="openrouter:qwen/qwen3-coder">openrouter:qwen/qwen3-coder</option>
-                        </select>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td><label for="b-sandbox"><strong>Sandbox</strong></label></td>
-                      <td>
-                        <select id="b-sandbox">
-                          <option value="">Default (local)</option>
-                          <option value="local">local</option>
-                          <option value="apple-container">apple-container</option>
-                          <option value="docker">docker</option>
-                          <option value="boxlite">boxlite</option>
-                          <option value="smol">smol</option>
-                        </select>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td><label for="b-mode"><strong>Permissions</strong></label></td>
-                      <td>
-                        <select id="b-mode">
-                          <option value="">Default (read-only + ask)</option>
-                          <option value="read-only">read-only</option>
-                          <option value="auto">auto</option>
-                          <option value="full">full</option>
-                          <option value="yolo">--no-permission (yolo)</option>
-                        </select>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td><strong>Flags</strong></td>
-                      <td>
-                        <label><input type="checkbox" id="b-nothink" /> <code>--no-thinking</code></label>
-                        <label><input type="checkbox" id="b-resume" /> <code>--resume</code></label>
-                        <label><input type="checkbox" id="b-debug" /> <code>--debug</code></label>
-                      </td>
-                    </tr>
-                  </table>
-                  <p>
-                    <strong>Generated command:</strong><br />
-                    <kbd><output id="b-output">uv run small-coder</output></kbd>
-                    <button id="b-copy" type="button">Copy</button>
-                  </p>
-                </form>
-                <p align="right">
-                  <button id="close-builder" type="button">Close</button>
-                </p>
-              </dialog>
+      <section class="telemetry-strip" aria-label="Key metrics">
+        <div class="telemetry-grid">
+          <div class="stat-cell">
+            <div class="stat-val">4 <span>tools</span></div>
+            <div class="stat-label">Strict toolset invariant enforced</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val">32<span>k</span></div>
+            <div class="stat-label">Default max output tokens (128k ctx)</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val">167 <span>tests</span></div>
+            <div class="stat-label">Verified with ruff, ty &amp; pytest</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-val">5 <span>backends</span></div>
+            <div class="stat-label">local · apple-container · docker · boxlite · smol</div>
+          </div>
+        </div>
+      </section>
 
-              <hr />
+      <section class="section reveal" id="tui">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Full-Screen Terminal Interface</div>
+            <h2>Built for live steering, not blind waiting.</h2>
+          </div>
+          <div class="hero-actions">
+            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="dark" type="button">Dark</button>
+            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="light" type="button">Light</button>
+            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="high-contrast" type="button">High Contrast</button>
+            <button class="btn btn-primary" id="replay-tui" type="button">Replay Turn</button>
+          </div>
+        </div>
 
-              <section id="tui">
-                <h2>TUI Session Preview</h2>
-                <figure>
-                  <figcaption>
-                    Session: <code>small-coder · mlx-community/Qwen4-35B-A3B-4bit · yolo · apple-container</code>
-                    | Context: <meter value="14" min="0" max="100" low="70" high="90" optimum="20">14%</meter> 14%
-                  </figcaption>
-                  <p><samp>• Sandbox ready (153 files synced, dependencies installed).</samp></p>
-                  <blockquote>
-                    <p><strong>User:</strong> Fix pagination off-by-one and run pytest</p>
-                  </blockquote>
-                  <details>
-                    <summary>↻ Thinking interrupted — switched to thinking=off, temp=0 (click for details)</summary>
-                    <pre>What were you thinking before you were interrupted:
-- Paginator slices page * page_size instead of (page - 1) * page_size.
-- Next: patch paginator.py and run pytest -q.
+        <div class="tui-frame" id="tui-preview" data-theme="dark">
+          <div class="tui-chrome">
+            <div class="tui-dots"><span></span><span></span><span></span></div>
+            <span>small-coder · mlx-community/Qwen4-35B-A3B-4bit · strict</span>
+            <span>ctx ▓▓▓░░░ 56%</span>
+          </div>
+          <div class="tui-body" id="tui-stream">
+            <div class="tui-header-block">╭─╮   small-coder                          │ /help · /tools · /exit
+│❯│   Coding Harness for Small Models      │ /permissions &lt;strict|auto|full&gt;
+╰─╯   Tools - read · write · edit · shell  │ Enter send · Esc stop · ^O/^T/^P
+v0.1.0                                  small-coder · Qwen4-35B   strict</div>
+            <div class="tui-user">❯ Fix pagination off-by-one in paginator.py and run pytest</div>
+            <details class="tui-guard" open>
+              <summary>↻ Thinking interrupted at 8000 tokens — switched to thinking=off, temp=0</summary>
+              <pre>What were you thinking before you were interrupted:
+- paginator.py slices page * page_size instead of (page - 1) * page_size.
+- Next: patch paginator.py and run pytest -q.</pre>
+            </details>
+            <div class="tui-tool">● Ran edit_file — paginator.py · matched with normalized indentation (+1 −1)</div>
+            <div class="tui-tool">● Ran run_command — pytest -q · exit 0 · 12 passed in 0.41s</div>
+            <div class="tui-assistant">
+              ✦ Fixed 1-indexed slicing in <code>paginator.py</code> and verified all 12 tests pass.
+            </div>
+          </div>
+          <div class="tui-footer">
+            <span>small-coder · Qwen4-35B-A3B-4bit · strict · apple-container · ↑23.4k ↓1.2k</span>
+            <span class="ctx-pill">ctx ▓▓▓░░░ 56%</span>
+          </div>
+        </div>
+      </section>
 
-Files already edited: none yet.</pre>
-                  </details>
-                  <ul>
-                    <li><mark>●</mark> <strong>Ran edit_file</strong> — <samp>paginator.py · matched with normalized indentation</samp></li>
-                    <li><mark>●</mark> <strong>Ran Command</strong> — <samp>pytest -q · exit 0 · 2 lines</samp></li>
-                  </ul>
-                  <blockquote>
-                    <p><strong>Assistant:</strong> Fixed 1-indexed slicing in <code>paginator.py</code> and verified all tests pass.</p>
-                  </blockquote>
-                  <p><small>Footer: <code>small-coder · Qwen4-35B-A3B-4bit · ctx 14% · ↑23.4k ↓1.2k</code></small></p>
-                </figure>
-              </section>
+      <section class="section reveal" id="features">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Zero-Tool Safeguard Architecture</div>
+            <h2>13 capabilities tuned for local models.</h2>
+          </div>
+          <p class="section-desc">
+            Every guardrail runs in lifecycle hooks without bloating the model's tool schema.
+          </p>
+        </div>
 
-              <hr />
+        <div class="filter-bar">
+          <div class="filter-tabs" role="tablist" aria-label="Feature categories">
+            <button class="tab-btn is-active" data-filter="all" type="button">All (13)</button>
+            <button class="tab-btn" data-filter="guardrails" type="button">Guardrails</button>
+            <button class="tab-btn" data-filter="ui" type="button">TUI &amp; CLI</button>
+            <button class="tab-btn" data-filter="sandbox" type="button">Sandboxes</button>
+            <button class="tab-btn" data-filter="evals" type="button">Evals</button>
+          </div>
+          <input
+            class="search-input"
+            id="feature-search"
+            type="search"
+            placeholder="Filter features (e.g. thinking, table, git)..."
+            aria-label="Filter features"
+          />
+        </div>
 
-              <section id="tutorials">
-                <h2>Developer Tutorials</h2>
-                <p>Step-by-step guides for running local models, extending the capability stack, building sandboxes, and embedding <code>small-coder</code> in Python.</p>
+        <div class="cards-grid" id="feature-cards">
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Strict 4-Tool Core</h3>
+            <p>Exposes only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, and <code>run_command</code>; <code>EnforceCoreTools</code> blocks extra tools unless opted in.</p>
+          </article>
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Thinking Budget &amp; Recovery</h3>
+            <p><code>ThinkingBudgetDetector</code> bounds reasoning via <code>max_thinking_tokens</code>, summarizes into ≤5 points, and retries with <code>thinking=False, temp=0</code>.</p>
+          </article>
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Repeated Tool Guard + DetectLoops</h3>
+            <p><code>RepeatedToolGuard</code> intercepts consecutive identical tool calls, summarizes the last 2 thoughts + 2 calls, and forces a strategy pivot.</p>
+          </article>
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Indentation-Tolerant Edit Recovery</h3>
+            <p><code>EditFileRecovery</code> auto-applies unique stripped-line matches while preserving relative indentation, or returns closest snippets.</p>
+          </article>
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Immediate Syntax Check &amp; Symbol Map</h3>
+            <p><code>ImmediateSyntaxCheck</code> validates <code>.py</code>, <code>.json</code>, and <code>.toml</code> after writes. <code>RepoSymbolMap</code> injects a compact AST outline on turn 1.</p>
+          </article>
+          <article class="feature-card" data-category="guardrails">
+            <span class="card-tag">Guardrails</span>
+            <h3>Adaptive Temperature &amp; Repair</h3>
+            <p><code>AdaptiveToolTemperature</code> lowers temp on tool/retry steps, <code>RepairToolArguments</code> fixes broken JSON, and <code>ExhaustedRetryRecovery</code> surfaces clean errors.</p>
+          </article>
+          <article class="feature-card" data-category="ui">
+            <span class="card-tag">TUI &amp; CLI</span>
+            <h3>Full-Screen Pi-Inspired TUI</h3>
+            <p>Syntax-highlighted code blocks, aligned Markdown tables, right-edge scrollbar, queued-message banner with <code>Alt+Up</code> recall, and <code>.gitignore</code>-aware <code>@</code> files.</p>
+          </article>
+          <article class="feature-card" data-category="ui">
+            <span class="card-tag">TUI &amp; CLI</span>
+            <h3>Interactive Pickers &amp; Themes</h3>
+            <p>Arrow-key pickers for <code>/permissions</code>, <code>/sessions</code>, and <code>/theme</code> (<code>dark</code>, <code>light</code>, <code>high-contrast</code>), plus <code>Ctrl+G</code> external editor and <code>!cmd</code>.</p>
+          </article>
+          <article class="feature-card" data-category="ui">
+            <span class="card-tag">TUI &amp; CLI</span>
+            <h3>Smart /compact &amp; Context Bar</h3>
+            <p><code>/compact</code> clears older tool results even within a single turn without orphaning IDs; segmented <code>ctx</code> bar shifts color at 70% and 90%.</p>
+          </article>
+          <article class="feature-card" data-category="sandbox">
+            <span class="card-tag">Sandboxes</span>
+            <h3>Polyglot Sandboxes &amp; /exit --no-sync</h3>
+            <p>Supports <code>local</code>, <code>apple-container</code>, <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or custom <code>module:Class</code> backends, plus <code>/exit --no-sync</code> / <code>/exit!</code>.</p>
+          </article>
+          <article class="feature-card" data-category="sandbox">
+            <span class="card-tag">Sandboxes</span>
+            <h3>Conflict-Safe Sync &amp; Git Guard</h3>
+            <p>Uses SHA-256 base hashes to avoid overwriting mid-session host edits and blocks <code>git commit</code>/<code>merge</code> inside ephemeral containers.</p>
+          </article>
+          <article class="feature-card" data-category="evals">
+            <span class="card-tag">Evals</span>
+            <h3>SWE-bench Lite &amp; Verified Runner</h3>
+            <p><code>evals.swebench</code> runs <code>small-coder</code> inside prebuilt SWE-bench Docker containers and scores patches with <code>swebench</code>, alongside <code>make eval</code>.</p>
+          </article>
+          <article class="feature-card" data-category="evals">
+            <span class="card-tag">Evals</span>
+            <h3>Live JSONL Trace &amp; --inspect Socket</h3>
+            <p>Writes live traces to <code>~/.config/small-coder/run/</code> and serves a read-only <code>0600</code> Unix socket queried via <code>small-coder --inspect</code>.</p>
+          </article>
+        </div>
+      </section>
 
-                <details open>
-                  <summary><strong>Tutorial 1 — Run Locally with MLX or Ollama (5 min)</strong></summary>
-                  <ol>
-                    <li>Install dependencies (Python 3.12+ and <code>uv</code>):
-                      <pre><code>uv sync --dev</code></pre>
-                    </li>
-                    <li>Start a local OpenAI-compatible server (for example <code>mlx_lm.server</code> on port <code>8000</code> or <code>ollama serve</code>).</li>
-                    <li>Create <code>small-coder.toml</code> in your project root (or <code>~/.config/small-coder/config.toml</code>) — see <a href="#config">Config</a> below.</li>
-                    <li>Launch the interactive TUI or run a single-shot prompt:
-                      <pre><code># Interactive TUI
+      <section class="section reveal" id="tutorials">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Developer Tutorials</div>
+            <h2>From zero to custom plugins &amp; SWE-bench.</h2>
+          </div>
+        </div>
+        <div class="stack-list">
+          <details class="accordion" open>
+            <summary>Tutorial 1 — Run Locally with MLX or Ollama (5 min)</summary>
+            <div class="accordion-body">
+              <pre><code>uv sync --dev
 uv run small-coder --config small-coder.mlx.toml
-
-# Single-shot headless prompt
-uv run small-coder --no-permission "Run pytest and fix any failing test"</code></pre>
-                    </li>
-                  </ol>
-                </details>
-
-                <details>
-                  <summary><strong>Tutorial 2 — Write &amp; Register a Custom Capability Plugin</strong></summary>
-                  <p>
-                    To keep small models accurate, plugins should normally add <strong>zero new tools</strong> and hook into
-                    <code>AbstractCapability</code> lifecycle methods (<code>before_model_request</code>, <code>after_tool_call</code>, etc.).
-                    If you intentionally add tools, pass <code>--allow-extra-tools</code> or set <code>[plugins].allow_extra_tools = true</code>.
-                  </p>
-                  <pre><code># my_plugin.py
-from pydantic_ai.capabilities import AbstractCapability
+# Or headless single-shot:
+uv run small-coder --no-permission "Fix failing tests and run pytest"</code></pre>
+            </div>
+          </details>
+          <details class="accordion">
+            <summary>Tutorial 2 — Write &amp; Register a Zero-Tool Capability Plugin</summary>
+            <div class="accordion-body">
+              <pre><code>from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelRequest
 
 class ProjectChecklist(AbstractCapability[object]):
@@ -225,30 +272,12 @@ class ProjectChecklist(AbstractCapability[object]):
             ModelRequest.user_text_prompt(f"[Checklist] {self.note}")
         )
         return request_context</code></pre>
-                  <p>Register it in <code>small-coder.toml</code> (with optional kwargs) or via Python entry point group <code>small_coder.core.plugins</code>:</p>
-                  <pre><code>[plugins]
-capabilities = [
-  { "my_plugin:ProjectChecklist" = { note = "Always run ruff + pytest." } }
-]</code></pre>
-                </details>
-
-                <details>
-                  <summary><strong>Tutorial 3 — Build the Polyglot Sandbox &amp; Plug In a Custom Backend</strong></summary>
-                  <p>Build the included Python/Rust/Go container image (<code>small-coder-sandbox:latest</code>) defined in <code>src/small_coder/sandbox/Containerfile</code>:</p>
-                  <pre><code>uv run small-coder --build-sandbox
-uv run small-coder --sandbox apple-container --mode auto</code></pre>
-                  <p>Or plug in a custom workspace backend by implementing a capability with <code>tools=[]</code> and passing <code>module:Class</code>:</p>
-                  <pre><code>uv run small-coder --sandbox my_pkg.sandbox:CustomWorkspace</code></pre>
-                  <p>
-                    During sandbox runs, <code>SyncProjectCapability</code> skips <code>.git</code>, <code>.venv</code>, <code>__pycache__</code>, and <code>node_modules</code>,
-                    and <code>sync_back_workspace_files</code> checks SHA-256 base hashes so host edits made mid-session are never silently overwritten.
-                  </p>
-                </details>
-
-                <details>
-                  <summary><strong>Tutorial 4 — Embed small-coder in Python &amp; Run Evals</strong></summary>
-                  <p>Use the top-level <code>small_coder</code> API to embed the full guardrail stack in scripts, benchmarks, or CI bots:</p>
-                  <pre><code>import asyncio
+            </div>
+          </details>
+          <details class="accordion">
+            <summary>Tutorial 3 — Embed small-coder in Python</summary>
+            <div class="accordion-body">
+              <pre><code>import asyncio
 from pathlib import Path
 from small_coder import build_agent, build_usage_limits, load_settings
 
@@ -256,419 +285,215 @@ async def main() -> None:
     settings = load_settings(Path("small-coder.mlx.toml"))
     settings.permissions.no_permission = True
     agent = build_agent(settings)
-    limits = build_usage_limits(settings.harness)
-    result = await agent.run("Summarize TODOs in src/", usage_limits=limits)
+    result = await agent.run(
+        "Summarize TODOs in src/",
+        usage_limits=build_usage_limits(settings.harness),
+    )
     print(result.output)
 
 asyncio.run(main())</code></pre>
-                </details>
+            </div>
+          </details>
+        </div>
+      </section>
 
-                <details>
-                  <summary><strong>Tutorial 5 — Debug &amp; Inspect Live Sessions</strong></summary>
-                  <p>Every run writes JSONL events under <code>~/.config/small-coder/run/</code> and opens a read-only <code>0600</code> Unix socket:</p>
-                  <pre><code># Terminal 1: run with debug logging
-uv run small-coder --debug --log-file run.log
+      <section class="section reveal" id="api">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Python API &amp; Architecture</div>
+            <h2>Clean split between <code>core/</code> and <code>ui/</code>.</h2>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Export / Module</th>
+                <th scope="col">Signature / Symbols</th>
+                <th scope="col">Role</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>small_coder.load_settings</code></td>
+                <td><code>(config_file: Path | None = None, **overrides) -&gt; AppSettings</code></td>
+                <td>Loads TOML config, <code>SMALL_CODER_*</code> env vars, and overrides.</td>
+              </tr>
+              <tr>
+                <td><code>small_coder.build_agent</code></td>
+                <td><code>(settings: AppSettings | None = None, *, model=None, ...) -&gt; Agent</code></td>
+                <td>Builds the 4-tool <code>Agent</code> with the full guardrail stack.</td>
+              </tr>
+              <tr>
+                <td><code>small_coder.build_capabilities</code></td>
+                <td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability]</code></td>
+                <td>Assembles workspace, tools, permissions, guardrails, and plugins.</td>
+              </tr>
+              <tr>
+                <td><code>small_coder.core.small_model</code></td>
+                <td><code>ThinkingBudgetDetector</code>, <code>RepeatedToolGuard</code>, <code>EditFileRecovery</code>, <code>ImmediateSyntaxCheck</code>, <code>RepoSymbolMap</code></td>
+                <td>Zero-tool capabilities tuned for 20B–35B local models.</td>
+              </tr>
+              <tr>
+                <td><code>small_coder.core.settings</code></td>
+                <td><code>AgentSettings</code> (<code>max_tokens=32768</code>), <code>HarnessSettings</code>, <code>PermissionsSettings</code>, <code>SandboxSettings</code>, <code>PluginSettings</code></td>
+                <td>Validated <code>pydantic-settings</code> configuration hierarchy.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-# Terminal 2: inspect live state, transcript, history, or trace
-uv run small-coder --inspect state
-uv run small-coder --inspect trace</code></pre>
-                </details>
-              </section>
+      <section class="section reveal" id="cli">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">CLI &amp; TUI Reference</div>
+            <h2>Every flag, shortcut, and slash command.</h2>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Command / Flag</th>
+                <th scope="col">Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>--theme &lt;dark|light|high-contrast&gt;</code></td>
+                <td>Select TUI color theme preset on launch (or switch live via <code>/theme</code>).</td>
+              </tr>
+              <tr>
+                <td><code>/exit [--no-sync]</code> · <code>/exit!</code></td>
+                <td>Exit session; pass <code>--no-sync</code> or <code>/exit!</code> to skip sandbox sync-back.</td>
+              </tr>
+              <tr>
+                <td><code>/find &lt;query&gt;</code> · <code>Ctrl+F</code> · <code>Alt+PgUp/PgDn</code></td>
+                <td>Search transcript lines or jump between user prompts.</td>
+              </tr>
+              <tr>
+                <td><code>Ctrl+G</code> · <code>!cmd</code> · <code>!!cmd</code> · <code>Alt+Up</code></td>
+                <td>Edit prompt in <code>$VISUAL</code>/<code>$EDITOR</code>, run shell commands, or recall queued prompts.</td>
+              </tr>
+              <tr>
+                <td><code>--inspect [all|state|transcript|history|trace]</code></td>
+                <td>Query a running TUI session or latest JSONL trace as JSON.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-              <hr />
+      <section class="section reveal" id="evals">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Benchmarks &amp; Verification</div>
+            <h2>SWE-bench Lite, SWE-bench Verified &amp; Local Evals.</h2>
+          </div>
+        </div>
+        <pre><code># SWE-bench Lite &amp; Verified (prebuilt Docker /testbed containers)
+uv run --with swebench --with datasets python -m evals.swebench \
+  --dataset lite --config small-coder.mlx.toml --limit 5
 
-              <section id="features">
-                <h2>Everything Built Into small-coder</h2>
-                <fieldset>
-                  <legend>Search &amp; Filter Features</legend>
-                  <p>
-                    <label for="feature-search">Search:</label>
-                    <input
-                      type="search"
-                      id="feature-search"
-                      list="feature-topics"
-                      placeholder="e.g. compaction, thinking, sandbox, guard..."
-                    />
-                    <datalist id="feature-topics">
-                      <option value="ThinkingBudgetDetector"></option>
-                      <option value="RepeatedToolGuard"></option>
-                      <option value="EditFileRecovery"></option>
-                      <option value="ImmediateSyntaxCheck"></option>
-                      <option value="RepoSymbolMap"></option>
-                      <option value="/compact"></option>
-                      <option value="apple-container"></option>
-                      <option value="--inspect"></option>
-                    </datalist>
-                    <small>Showing <output id="feature-count">13</output> of 13 features</small>
-                  </p>
-                  <button class="tab" data-filter="all" type="button">All (13)</button>
-                  <button class="tab" data-filter="guardrails" type="button">Small-Model Guardrails</button>
-                  <button class="tab" data-filter="ui" type="button">TUI &amp; CLI</button>
-                  <button class="tab" data-filter="sandbox" type="button">Sandboxes</button>
-                  <button class="tab" data-filter="evals" type="button">Evals &amp; Diagnostics</button>
-                </fieldset>
-                <br />
+uv run --with swebench --with datasets python -m evals.swebench \
+  --dataset verified --config small-coder.mlx.toml --limit 5
 
-                <table border="1" cellpadding="8" cellspacing="0" width="100%" id="feature-cards">
-                  <thead>
-                    <tr>
-                      <th align="left" width="28%">Feature</th>
-                      <th align="left" width="16%">Area</th>
-                      <th align="left">What it does</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Strict 4-Tool Core</strong></td>
-                      <td>Guardrails</td>
-                      <td>Exposes only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, and <code>run_command</code>; safeguards run as zero-tool capabilities.</td>
-                    </tr>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Token Thinking Budget &amp; Recovery</strong></td>
-                      <td>Guardrails</td>
-                      <td><code>ThinkingBudgetDetector</code> bounds thinking via <code>max_thinking_tokens</code> (migrating legacy <code>max_thinking_chars</code>), summarizes into ≤5 bullets, tracks edited files, and retries with <code>thinking=False</code>.</td>
-                    </tr>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Repeated Tool Guard + DetectLoops</strong></td>
-                      <td>Guardrails</td>
-                      <td><code>RepeatedToolGuard</code> (<code>repeated_tool_threshold=2</code>) intercepts consecutive identical calls, summarizes the last 2 thoughts + 2 tool results, and keeps blocking until the model pivots; <code>DetectLoops</code> catches alternating/text loops.</td>
-                    </tr>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Indentation-Tolerant Edit Recovery</strong></td>
-                      <td>Guardrails</td>
-                      <td><code>EditFileRecovery</code> auto-applies unique stripped-line matches while preserving relative indentation, or returns closest matching lines.</td>
-                    </tr>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Immediate Syntax Check &amp; Symbol Map</strong></td>
-                      <td>Guardrails</td>
-                      <td><code>ImmediateSyntaxCheck</code> validates <code>.py</code>, <code>.json</code>, and <code>.toml</code> after edits/writes. <code>RepoSymbolMap</code> injects a compact turn-1 outline of classes, functions, and line ranges.</td>
-                    </tr>
-                    <tr class="card" data-category="guardrails">
-                      <td><strong>Adaptive Temperature &amp; Retry Resilience</strong></td>
-                      <td>Guardrails</td>
-                      <td><code>AdaptiveToolTemperature</code> lowers temp on tool/retry steps (<code>0.6 → 0.2</code>), <code>RepairToolArguments</code> fixes broken JSON, <code>SetToolStrict</code> enforces schemas, and <code>ExhaustedRetryRecovery</code> surfaces clean failures.</td>
-                    </tr>
-                    <tr class="card" data-category="ui">
-                      <td><strong>Full-Screen Pi-Inspired TUI</strong></td>
-                      <td>TUI &amp; CLI</td>
-                      <td>Markdown rendering, mouse scrollback, drag-select copy, auto-expanding 15-line editor, <code>@</code> fuzzy file completion, and clickable thinking/tool/guard entries.</td>
-                    </tr>
-                    <tr class="card" data-category="ui">
-                      <td><strong>Smart /compact &amp; Accurate Context %</strong></td>
-                      <td>TUI &amp; CLI</td>
-                      <td><code>/compact</code> clears older tool results even within a single turn without orphaning tool-call IDs; footer <code>ctx %</code> tracks the latest request and formats token counts in <code>k</code> units.</td>
-                    </tr>
-                    <tr class="card" data-category="ui">
-                      <td><strong>Rolling Status &amp; Guard Details</strong></td>
-                      <td>TUI &amp; CLI</td>
-                      <td>Sandbox startup rolls on one line ending in a compact summary; guard notices update in place and expand on click.</td>
-                    </tr>
-                    <tr class="card" data-category="sandbox">
-                      <td><strong>Polyglot Sandboxes &amp; Dedicated Image</strong></td>
-                      <td>Sandboxes</td>
-                      <td>Supports <code>local</code>, <code>apple-container</code>, <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or custom <code>module:Class</code> backends, plus <code>small-coder --build-sandbox</code> (Python/Rust/Go).</td>
-                    </tr>
-                    <tr class="card" data-category="sandbox">
-                      <td><strong>Conflict-Safe Sync-Back &amp; Git Guard</strong></td>
-                      <td>Sandboxes</td>
-                      <td>Skips cache dirs (<code>.git</code>, <code>.venv</code>, <code>__pycache__</code>, <code>node_modules</code>), uses SHA-256 base hashes to avoid overwriting mid-session host edits, and blocks <code>git commit</code>/<code>merge</code>.</td>
-                    </tr>
-                    <tr class="card" data-category="evals">
-                      <td><strong>Local Eval Suite &amp; Terminal-Bench</strong></td>
-                      <td>Evals</td>
-                      <td>6 pytest-verified local tasks via <code>make eval</code>, plus <code>evals.harbor_agent:SmallCoderHarborAgent</code> for Terminal-Bench 2.0.</td>
-                    </tr>
-                    <tr class="card" data-category="evals">
-                      <td><strong>Live JSONL Trace &amp; --inspect Socket</strong></td>
-                      <td>Diagnostics</td>
-                      <td>Writes live JSONL traces to <code>~/.config/small-coder/run/</code> and serves a read-only <code>0600</code> Unix socket queried via <code>small-coder --inspect</code>, plus <code>--log-file</code> / <code>--debug</code>.</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </section>
-
-              <hr />
-
-              <section id="api">
-                <h2>Python API Documentation</h2>
-                <p>Public exports from <code>small_coder</code> and internal extension modules under <code>small_coder.core</code>.</p>
-
-                <details open>
-                  <summary><strong>1. Top-Level Entry Points (<code>small_coder</code>)</strong></summary>
-                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                    <thead>
-                      <tr>
-                        <th align="left">Symbol</th>
-                        <th align="left">Signature / Type</th>
-                        <th align="left">Purpose</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><code>load_settings</code></td>
-                        <td><code>(config_file: Path | None = None, **overrides) -&gt; AppSettings</code></td>
-                        <td>Loads TOML config, <code>SMALL_CODER_*</code> env vars, <code>.env</code>, and explicit overrides.</td>
-                      </tr>
-                      <tr>
-                        <td><code>build_agent</code></td>
-                        <td><code>(settings: AppSettings | None = None, *, model=None, approver=None, on_status=None, on_guard=None, ...) -&gt; Agent</code></td>
-                        <td>Constructs the configured Pydantic AI <code>Agent</code> with the full capability stack.</td>
-                      </tr>
-                      <tr>
-                        <td><code>build_capabilities</code></td>
-                        <td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability]</code></td>
-                        <td>Builds the ordered capability pipeline (workspace, tools, guardrails, plugins).</td>
-                      </tr>
-                      <tr>
-                        <td><code>build_usage_limits</code></td>
-                        <td><code>(settings: HarnessSettings) -&gt; UsageLimits</code></td>
-                        <td>Creates run-level <code>request_limit</code> and <code>tool_calls_limit</code> bounds.</td>
-                      </tr>
-                      <tr>
-                        <td><code>CORE_TOOL_NAMES</code></td>
-                        <td><code>tuple[str, ...]</code></td>
-                        <td><code>("read_file", "write_file", "edit_file", "run_command")</code></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </details>
-
-                <details>
-                  <summary><strong>2. Settings Models (<code>small_coder.core.settings</code>)</strong></summary>
-                  <p>Precedence (lowest → highest): <code>~/.config/small-coder/config.toml</code> → <code>./small-coder.toml</code> → <code>.env</code> → <code>SMALL_CODER_&lt;SECTION&gt;__&lt;FIELD&gt;</code> env vars → CLI flags.</p>
-                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                    <thead>
-                      <tr>
-                        <th align="left">Model</th>
-                        <th align="left">Key Fields &amp; Defaults</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><code>AgentSettings</code></td>
-                        <td><code>model="ollama:qwen4"</code>, <code>base_url=None</code>, <code>context_window=32768</code>, <code>temperature=0.6</code>, <code>tool_temperature=0.2</code>, <code>max_tokens=4096</code>, <code>thinking="low"</code>, <code>adaptive_reasoning=True</code>, <code>max_thinking_tokens=1000</code>, <code>tool_strict=False</code></td>
-                      </tr>
-                      <tr>
-                        <td><code>HarnessSettings</code></td>
-                        <td><code>request_limit=40</code>, <code>tool_calls_limit=80</code>, <code>max_read_lines=250</code>, <code>max_read_chars=12000</code>, <code>max_command_output_chars=16000</code>, <code>command_timeout=30.0</code>, <code>compact_at_fraction=0.70</code>, <code>compact_target_fraction=0.50</code>, <code>compaction_strategy="clear"</code>, <code>detect_loops=True</code>, <code>repeated_tool_threshold=2</code>, <code>repo_context=True</code></td>
-                      </tr>
-                      <tr>
-                        <td><code>PermissionsSettings</code></td>
-                        <td><code>mode="read-only"</code> (<code>read-only | auto | full</code>), <code>ask_every_tool=True</code>, <code>no_permission=False</code>, <code>allow=[]</code>, <code>ask=[]</code>, <code>deny=[]</code>, <code>protected_paths=[".git/hooks", ".env", ".env.*", "*.pem", "*.key"]</code></td>
-                      </tr>
-                      <tr>
-                        <td><code>SandboxSettings</code></td>
-                        <td><code>backend="local"</code>, <code>working_dir=Path.cwd()</code>, <code>container_working_dir="/workspace"</code>, <code>image="small-coder-sandbox:latest"</code>, <code>allow_internet_access=False</code>, <code>cpus=2</code>, <code>memory="1G"</code>, <code>container_user="1001"</code></td>
-                      </tr>
-                      <tr>
-                        <td><code>PluginSettings</code></td>
-                        <td><code>capabilities=[]</code>, <code>entry_point_group="small_coder.core.plugins"</code>, <code>allow_extra_tools=False</code></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </details>
-
-                <details>
-                  <summary><strong>3. Small-Model Guardrails (<code>small_coder.core.small_model</code>)</strong></summary>
-                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                    <thead>
-                      <tr>
-                        <th align="left">Class / Helper</th>
-                        <th align="left">Hook / Responsibility</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><code>ThinkingBudgetState</code> &amp; <code>ThinkingActionTracker</code></td>
-                        <td>Tracks unclosed thinking tokens, edited files, and whether the turn was interrupted so the next step forces <code>thinking=False</code> and <code>temp=0</code>.</td>
-                      </tr>
-                      <tr>
-                        <td><code>ThinkingBudgetDetector</code></td>
-                        <td>Subclass of <code>RepetitionDetector</code>; interrupts over-budget reasoning, summarizes into ≤5 points, and injects recovery context.</td>
-                      </tr>
-                      <tr>
-                        <td><code>RepeatedToolGuard</code></td>
-                        <td>Intercepts <code>threshold</code> consecutive identical tool calls (same tool + target), summarizes the last 2 thoughts + 2 tool calls, and blocks repetition until the model changes strategy.</td>
-                      </tr>
-                      <tr>
-                        <td><code>EditFileRecovery</code></td>
-                        <td>Recovers failed <code>edit_file</code> calls via unique stripped-line normalized indentation matching or closest-snippet hints.</td>
-                      </tr>
-                      <tr>
-                        <td><code>ImmediateSyntaxCheck</code></td>
-                        <td>Runs <code>ast.parse</code>, <code>json.loads</code>, or <code>tomllib.loads</code> immediately after <code>edit_file</code> / <code>write_file</code>.</td>
-                      </tr>
-                      <tr>
-                        <td><code>RepoSymbolMap</code></td>
-                        <td>Injects a compact AST symbol map (<code>build_repo_symbol_map</code>) on turn 1 when <code>repo_context=True</code>.</td>
-                      </tr>
-                      <tr>
-                        <td><code>AdaptiveToolTemperature</code>, <code>SetToolStrict</code>, <code>ExhaustedRetryRecovery</code></td>
-                        <td>Adjusts sampling temperature during tool/retry phases, applies OpenAI strict tool schemas, and turns exhausted retries into readable error outputs.</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </details>
-
-                <details>
-                  <summary><strong>4. Permissions, Plugins, Sessions &amp; Diagnostics</strong></summary>
-                  <ul>
-                    <li><code>small_coder.core.permissions</code>: <code>build_permissions</code>, <code>RequireToolApproval</code>, <code>PermissionSessionState</code>, <code>make_deferred_approval_handler</code>, <code>make_terminal_approver</code>, <code>build_approval_preview</code>.</li>
-                    <li><code>small_coder.core.plugins</code>: <code>resolve_capability</code>, <code>resolve_workspace</code>, <code>SyncProjectCapability</code>, <code>ReadOnlyWorkspaceCapability</code>, <code>CustomWorkspaceCapability</code>, <code>sync_workspace_files</code>, <code>sync_back_workspace_files</code>.</li>
-                    <li><code>small_coder.core.sessions</code>: <code>save_session</code>, <code>load_session</code>, <code>list_sessions</code>, <code>load_latest_session</code>, <code>delete_session</code>.</li>
-                    <li><code>small_coder.core.diagnostics</code>: <code>TraceRecorder</code>, <code>LiveInspectServer</code>, <code>read_recent_trace</code>, <code>query_live_instance</code>, <code>summarize_history</code>.</li>
-                  </ul>
-                </details>
-
-                <details>
-                  <summary><strong>5. Ordered Capability Pipeline (<code>build_capabilities</code>)</strong></summary>
-                  <ol>
-                    <li>Workspace &amp; Sync: <code>resolve_workspace</code> → <code>SyncProjectCapability</code> (if sandboxed)</li>
-                    <li>Core Tools &amp; Safety: <code>FileSystem</code> (3 tools) → <code>Shell</code> (1 tool) → <code>BlockGitCommitAndMerge</code></li>
-                    <li>Approvals (unless <code>--no-permission</code>): <code>Permissions</code> → <code>RequireToolApproval</code> → <code>HandleDeferredToolCalls</code></li>
-                    <li>Context &amp; Reasoning: <code>RepoContext</code> → <code>RepoSymbolMap</code> → <code>ThinkingActionTracker</code> → <code>build_adaptive_reasoning</code> → <code>AdaptiveToolTemperature</code></li>
-                    <li>Guards &amp; Recovery: <code>build_loop_detector</code> → <code>RepeatedToolGuard</code> → <code>RepairToolArguments</code> → <code>ReportToolErrors</code> → <code>EditFileRecovery</code> → <code>ImmediateSyntaxCheck</code> → <code>ExhaustedRetryRecovery</code></li>
-                    <li>Budgets &amp; Compaction: <code>BoundToolOutputs</code> → compaction → <code>ReportStaleFiles</code> → <code>RequireVerification</code> → <code>PrefixPreservingReportBudget</code> → <code>WrapUpAtLimits</code> → <code>GoalReanchor</code> → <code>RetryOnModelErrors</code> → <code>Caching</code></li>
-                    <li>Extensibility &amp; Invariant: user <code>plugins.capabilities</code> → <code>SetToolStrict</code> → <code>EnforceCoreTools</code></li>
-                  </ol>
-                </details>
-              </section>
-
-              <hr />
-
-              <section id="cli">
-                <h2>CLI Flags &amp; TUI Slash Commands</h2>
-                <details open>
-                  <summary><strong>CLI Flags (<code>small-coder [OPTIONS] [PROMPT...]</code>)</strong></summary>
-                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                    <thead>
-                      <tr>
-                        <th align="left">Flag</th>
-                        <th align="left">Description</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr><td><code>--model MODEL</code></td><td>Override model (e.g. <code>ollama:qwen4</code>, <code>openrouter:...</code>).</td></tr>
-                      <tr><td><code>--base-url URL</code></td><td>Override OpenAI-compatible / MLX / Ollama base URL.</td></tr>
-                      <tr><td><code>--sandbox BACKEND</code></td><td><code>local</code>, <code>apple-container</code>, <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or <code>module:Class</code>.</td></tr>
-                      <tr><td><code>--mode MODE</code></td><td>Permission mode: <code>read-only</code>, <code>auto</code>, or <code>full</code>.</td></tr>
-                      <tr><td><code>--no-permission</code></td><td>YOLO mode: skip all permission checks and approval prompts.</td></tr>
-                      <tr><td><code>--config PATH</code></td><td>Load a specific TOML configuration file.</td></tr>
-                      <tr><td><code>--working-dir PATH</code></td><td>Set project working directory.</td></tr>
-                      <tr><td><code>--no-thinking</code></td><td>Disable thinking and adaptive reasoning for fastest responses.</td></tr>
-                      <tr><td><code>--allow-extra-tools</code></td><td>Allow plugin capabilities that register tools beyond the 4-tool core.</td></tr>
-                      <tr><td><code>--resume [ID]</code> / <code>--continue</code></td><td>Resume a saved session (or the latest session when ID is omitted).</td></tr>
-                      <tr><td><code>--sessions-dir PATH</code></td><td>Override session storage directory (default <code>~/.config/small-coder/sessions</code>).</td></tr>
-                      <tr><td><code>--build-sandbox</code></td><td>Build the dedicated Python/Rust/Go sandbox image and exit.</td></tr>
-                      <tr><td><code>--print-config</code></td><td>Print resolved <code>AppSettings</code> as JSON and exit.</td></tr>
-                      <tr><td><code>--debug</code> / <code>--log-file PATH</code></td><td>Enable debug logging to <code>PATH</code> or stderr.</td></tr>
-                      <tr><td><code>--inspect [WHAT]</code></td><td>Query live session or trace as JSON (<code>all | state | transcript | history | trace</code>).</td></tr>
-                    </tbody>
-                  </table>
-                </details>
-
-                <details>
-                  <summary><strong>TUI Slash Commands</strong></summary>
-                  <table border="1" cellpadding="6" cellspacing="0" width="100%">
-                    <thead>
-                      <tr>
-                        <th align="left">Command</th>
-                        <th align="left">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr><td><code>/help</code></td><td>Show commands and keyboard shortcuts.</td></tr>
-                      <tr><td><code>/tools</code></td><td>Show active core and plugin tools.</td></tr>
-                      <tr><td><code>/settings</code></td><td>Show model, sandbox, and permission config.</td></tr>
-                      <tr><td><code>/permissions &lt;strict|read-only|auto|full&gt;</code></td><td>Switch permission mode for this session.</td></tr>
-                      <tr><td><code>/usage</code></td><td>Show cumulative token usage and context %.</td></tr>
-                      <tr><td><code>/compact</code></td><td>Compact conversation history now without orphaning tool-call IDs.</td></tr>
-                      <tr><td><code>/diffs</code></td><td>Show recorded file diffs.</td></tr>
-                      <tr><td><code>/sandbox</code> / <code>/sync-back</code></td><td>Inspect sandbox status or copy changed files from sandbox to host.</td></tr>
-                      <tr><td><code>/expand</code></td><td>Toggle expanded tool output and diffs.</td></tr>
-                      <tr><td><code>/sessions</code> / <code>/resume [id]</code></td><td>List or restore saved sessions.</td></tr>
-                      <tr><td><code>/clear</code> / <code>/new</code> / <code>/exit</code></td><td>Clear history, start a fresh session, or exit.</td></tr>
-                    </tbody>
-                  </table>
-                </details>
-              </section>
-
-              <hr />
-
-              <section id="architecture">
-                <h2>Architecture (<code>src/small_coder/</code>)</h2>
-                <dl>
-                  <dt><strong><code>core/</code> — Harness Logic</strong></dt>
-                  <dd><code>agent.py</code>, <code>small_model.py</code>, <code>model.py</code>, <code>permissions.py</code>, <code>plugins.py</code>, <code>settings.py</code>, <code>sessions.py</code>, <code>diagnostics.py</code></dd>
-                  <dt><strong><code>ui/</code> — Frontend TUI &amp; Display</strong></dt>
-                  <dd><code>tui.py</code>, <code>tui_transcript.py</code>, <code>tui_theme.py</code>, <code>display.py</code></dd>
-                  <dt><strong><code>sandbox/</code> &amp; <code>evals/</code></strong></dt>
-                  <dd><code>sandbox/Containerfile</code>, <code>sandbox/__init__.py</code>, <code>evals/runner.py</code>, <code>evals/harbor_agent.py</code></dd>
-                </dl>
-              </section>
-
-              <hr />
-
-              <section id="config">
-                <h2>Recommended MLX / Local Config</h2>
-                <pre><code>[agent]
-model = "mlx-community/Qwen4-35B-A3B-4bit"
-base_url = "http://127.0.0.1:8000/v1"
-context_window = 131072
-max_tokens = 16384
-supports_thinking = true
-routine_thinking = "low"
-max_thinking_tokens = 8000
-
-[harness]
-detect_loops = true
-repeated_tool_threshold = 2
-repo_context = true
-
-[sandbox]
-backend = "apple-container"
-image = "small-coder-sandbox:latest"
-allow_internet_access = true</code></pre>
-              </section>
-
-              <hr />
-
-              <section id="evals">
-                <h2>Benchmark, Checks &amp; Inspect Commands</h2>
-                <pre><code># Repo quality checks
-uv run ruff format --check .
-uv run ruff check .
-uv run ty check
-uv run pytest -v
-
-# Lightweight local eval suite
+# Lightweight local eval suite &amp; repo quality checks
 make eval
-uv run python -m evals.runner --model ollama:qwen4 --output evals/results.json
+uv run ruff format --check src tests evals &amp;&amp; uv run ruff check src tests evals &amp;&amp; uv run ty check src tests evals &amp;&amp; uv run pytest -v</code></pre>
+      </section>
+    </main>
 
-# Terminal-Bench 2.0 via Harbor
-PYTHONPATH=. SMALL_CODER_CONFIG=small-coder.mlx.toml \
-  uv run --with harbor harbor run \
-  --dataset terminal-bench@2.0 --n-tasks 5 \
-  --agent evals.harbor_agent:SmallCoderHarborAgent \
-  --n-concurrent 1 --jobs-dir jobs/small-coder
+    <footer class="site-footer">
+      <span>small-coder · Built with pydantic-ai &amp; pydantic-ai-harness</span>
+      <span>Three.js WebGL · Warm Obsidian Design System</span>
+    </footer>
 
-# Inspect a live TUI session or latest trace
-uv run small-coder --inspect state
-uv run small-coder --inspect trace</code></pre>
-              </section>
-            </main>
+    <dialog id="shortcuts-dialog" closedby="any">
+      <div class="dialog-head">
+        <h3>TUI Keyboard Shortcuts</h3>
+        <button class="btn btn-ghost" id="close-shortcuts" type="button">Close</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Shortcut</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Enter</code> / <code>Ctrl+J</code></td><td>Send prompt / insert newline</td></tr>
+            <tr><td><code>Ctrl+G</code></td><td>Open prompt in <code>$VISUAL</code> / <code>$EDITOR</code></td></tr>
+            <tr><td><code>Ctrl+F</code> / <code>Alt+PgUp</code></td><td>Search transcript / jump to previous prompt</td></tr>
+            <tr><td><code>Alt+Up</code></td><td>Recall last queued prompt into editor</td></tr>
+            <tr><td><code>Ctrl+O</code> / <code>Ctrl+T</code> / <code>Ctrl+P</code></td><td>Toggle tool outputs, thinking, or safeguards panel</td></tr>
+            <tr><td><code>Esc</code></td><td>Cancel active turn and restore queued input</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </dialog>
 
-            <footer>
-              <hr />
-              <center>
-                <p><small>small-coder · Built with pydantic-ai &amp; pydantic-ai-harness</small></p>
-              </center>
-            </footer>
-          </td>
-        </tr>
-      </table>
-    </center>
+    <dialog id="builder-dialog" closedby="any">
+      <div class="dialog-head">
+        <h3>CLI Command Builder</h3>
+        <button class="btn btn-ghost" id="close-builder" type="button">Close</button>
+      </div>
+      <form class="builder-grid" id="cmd-builder">
+        <div class="builder-row">
+          <label for="b-model">Model</label>
+          <select id="b-model">
+            <option value="">Default (ollama:qwen4)</option>
+            <option value="mlx-community/Qwen4-35B-A3B-4bit">MLX Qwen4-35B-A3B-4bit</option>
+            <option value="ollama:qwen4">ollama:qwen4</option>
+            <option value="openrouter:qwen/qwen3-coder">openrouter:qwen/qwen3-coder</option>
+          </select>
+        </div>
+        <div class="builder-row">
+          <label for="b-sandbox">Sandbox</label>
+          <select id="b-sandbox">
+            <option value="">Default (local)</option>
+            <option value="local">local</option>
+            <option value="apple-container">apple-container</option>
+            <option value="docker">docker</option>
+            <option value="boxlite">boxlite</option>
+            <option value="smol">smol</option>
+          </select>
+        </div>
+        <div class="builder-row">
+          <label for="b-mode">Permissions</label>
+          <select id="b-mode">
+            <option value="">Default (strict)</option>
+            <option value="read-only">read-only</option>
+            <option value="auto">auto</option>
+            <option value="full">full</option>
+            <option value="yolo">--no-permission (yolo)</option>
+          </select>
+        </div>
+        <div class="builder-row">
+          <label for="b-theme">Theme</label>
+          <select id="b-theme">
+            <option value="">Default (dark)</option>
+            <option value="light">light</option>
+            <option value="high-contrast">high-contrast</option>
+          </select>
+        </div>
+        <div class="builder-row">
+          <span>Flags</span>
+          <div class="builder-flags">
+            <label><input type="checkbox" id="b-nothink" /> <code>--no-thinking</code></label>
+            <label><input type="checkbox" id="b-resume" /> <code>--resume</code></label>
+            <label><input type="checkbox" id="b-debug" /> <code>--debug</code></label>
+          </div>
+        </div>
+        <pre><code id="b-output">uv run small-coder</code></pre>
+        <div>
+          <button class="btn btn-primary" id="b-copy" type="button">Copy Command</button>
+        </div>
+      </form>
+    </dialog>
 
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
   </body>
 </html>
