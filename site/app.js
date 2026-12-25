@@ -1,7 +1,62 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { RoundedBoxGeometry } from "https://esm.sh/three@0.170.0/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "https://esm.sh/three@0.170.0/examples/jsm/environments/RoomEnvironment.js";
-import { animate, inView, scroll, spring, stagger } from "https://esm.sh/motion@12.0.0";
+import { animate, inView, spring, stagger } from "https://esm.sh/motion@12.0.0";
+
+const TOOL_SCENES = [
+  {
+    prompt: " ▎ ❯ Inspect separable.py around _cstack and check bounds",
+    guard: "  ● RepoSymbolMap · 42 symbols injected (turn 1) · dedup active",
+    action: "  ● Ran read_file — astropy/modeling/separable.py (220–260)",
+    lines: [
+      { color: "#9a958c", text: "    238 │ def _cstack(left, right):" },
+      { color: "#9a958c", text: "    242 │     cright = np.zeros((noutp, right.shape[1]))" },
+      { color: "#e5a93c", text: "    243 │     cright[-right.shape[0]:, -right.shape[1]:] = 1" },
+      { color: "#9a958c", text: "    244 │     return np.hstack([cleft, cright])" },
+    ],
+    answer: " ▎ ✦ Bug located at line 243 (2,418 / 12,000 char read cap).",
+    ctx: "ctx ▓▓░░░░ 34% · ↑11.2k ↓0.4k",
+  },
+  {
+    prompt: " ▎ ❯ Add regression test for nested CompoundModel separability",
+    guard: "  ✓ ImmediateSyntaxCheck · ast.parse() passed in 2ms",
+    action: "  ● Ran write_file — tests/test_separable_fix.py (+24 lines)",
+    lines: [
+      { color: "#3dd68c", text: "    + def test_nested_compound_separable():" },
+      { color: "#3dd68c", text: "    +     cm = m.Linear1D(10) & m.Linear1D(5)" },
+      { color: "#3dd68c", text: "    +     assert np.all(separability_matrix(cm) == expected)" },
+      { color: "#9a958c", text: "    └─ RequireVerification: run pytest before finishing" },
+    ],
+    answer: " ▎ ✦ Created tests/test_separable_fix.py with syntax verified.",
+    ctx: "ctx ▓▓▓░░░ 46% · ↑16.8k ↓0.9k",
+  },
+  {
+    prompt: " ▎ ❯ Fix _cstack right-hand matrix assignment in separable.py",
+    guard: "  ↻ Thinking bounded (8000 tok) -> thinking=off, temp=0",
+    action: "  ● Ran edit_file — separable.py · normalized indent matched",
+    lines: [
+      { color: "#e06c75", text: "    -     cright[-right.shape[0]:, -right.shape[1]:] = 1" },
+      { color: "#3dd68c", text: "    +     cright[-right.shape[0]:, -right.shape[1]:] = right" },
+      { color: "#9a958c", text: "    └─ ImmediateSyntaxCheck: ast.parse() OK (+1 -1)" },
+      { color: "#9a958c", text: "    └─ AdaptiveToolTemperature: 0.6 -> 0.2" },
+    ],
+    answer: " ▎ ✦ Applied normalized-indentation edit cleanly on first retry.",
+    ctx: "ctx ▓▓▓░░░ 56% · ↑23.4k ↓1.2k",
+  },
+  {
+    prompt: " ▎ ❯ Run the separable test suite to verify the patch",
+    guard: "  ● RepeatedToolGuard · armed (threshold=2) · no loops detected",
+    action: "  ● Ran run_command — pytest -q astropy/modeling/tests/test_separable.py",
+    lines: [
+      { color: "#9a958c", text: "    │ ...............................                  [100%]" },
+      { color: "#3dd68c", text: "    │ 15 passed in 0.42s · exit code 0" },
+      { color: "#9a958c", text: "    └─ BlockGitCommitAndMerge: host git history protected" },
+      { color: "#9a958c", text: "    └─ Output capped at 16,000 chars" },
+    ],
+    answer: " ▎ ✦ All 15 tests pass. Ready for review.",
+    ctx: "ctx ▓▓▓▓░░ 62% · ↑26.1k ↓1.5k",
+  },
+];
 
 function makeTerminalTexture(activeToolIndex) {
   const canvas = document.createElement("canvas");
@@ -10,8 +65,7 @@ function makeTerminalTexture(activeToolIndex) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  const toolNames = ["read_file", "write_file", "edit_file", "run_command"];
-  const activeName = toolNames[activeToolIndex] || "edit_file";
+  const sceneData = TOOL_SCENES[activeToolIndex] || TOOL_SCENES[2];
 
   ctx.fillStyle = "#111215";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -22,36 +76,38 @@ function makeTerminalTexture(activeToolIndex) {
 
   ctx.font = "500 18px 'JetBrains Mono', monospace";
   ctx.fillStyle = "#e5a93c";
-  ctx.fillText(" ▎ ╭─╮  small-coder  v0.1.0", 34, 58);
+  ctx.fillText(" ▎ ╭─╮  small-coder  v0.1.0", 34, 56);
   ctx.fillStyle = "#9a958c";
-  ctx.fillText(" ▎ │❯│  Coding Harness for 20B–35B Local Models", 34, 88);
-  ctx.fillText(" ▎ ╰─╯  Tools: read · write · edit · shell", 34, 118);
+  ctx.fillText(" ▎ │❯│  Coding Harness for 20B–35B Local Models", 34, 84);
+  ctx.fillText(" ▎ ╰─╯  Tools: read · write · edit · shell", 34, 112);
 
   ctx.strokeStyle = "#262830";
   ctx.beginPath();
-  ctx.moveTo(30, 142);
-  ctx.lineTo(canvas.width - 30, 142);
+  ctx.moveTo(30, 134);
+  ctx.lineTo(canvas.width - 30, 134);
   ctx.stroke();
 
   ctx.fillStyle = "#f2efe9";
-  ctx.font = "500 20px monospace";
-  ctx.fillText(" ▎ ❯ Fix pagination off-by-one in paginator.py", 34, 188);
+  ctx.font = "500 19px 'JetBrains Mono', monospace";
+  ctx.fillText(sceneData.prompt, 34, 174);
 
   ctx.fillStyle = "#8f8a9c";
-  ctx.font = "italic 18px monospace";
-  ctx.fillText("  ↻ Thinking bounded (8000 tok) -> thinking=off, temp=0", 34, 234);
+  ctx.font = "italic 17px 'JetBrains Mono', monospace";
+  ctx.fillText(sceneData.guard, 34, 214);
 
   ctx.fillStyle = "#3dd68c";
-  ctx.font = "600 20px monospace";
-  ctx.fillText(`  ● Active Switch: ${activeName}`, 34, 284);
+  ctx.font = "600 18px 'JetBrains Mono', monospace";
+  ctx.fillText(sceneData.action, 34, 256);
 
-  ctx.fillStyle = "#a6a197";
-  ctx.font = "400 18px monospace";
-  ctx.fillText("  └─ paginator.py · normalized indent matched (+1 -1)", 34, 318);
-  ctx.fillText("  ● Ran run_command: pytest -q -> 12 passed in 0.41s", 34, 362);
+  ctx.font = "400 16px 'JetBrains Mono', monospace";
+  sceneData.lines.forEach((line, idx) => {
+    ctx.fillStyle = line.color;
+    ctx.fillText(line.text, 34, 292 + idx * 28);
+  });
 
   ctx.fillStyle = "#7aa2f7";
-  ctx.fillText(" ▎ ✦ Fixed 1-indexed slicing in paginator.py.", 34, 422);
+  ctx.font = "500 18px 'JetBrains Mono', monospace";
+  ctx.fillText(sceneData.answer, 34, 434);
 
   ctx.strokeStyle = "#262830";
   ctx.beginPath();
@@ -60,39 +116,12 @@ function makeTerminalTexture(activeToolIndex) {
   ctx.stroke();
 
   ctx.fillStyle = "#e5a93c";
-  ctx.font = "600 21px monospace";
-  ctx.fillText(" ❯ _", 34, 528);
+  ctx.font = "600 19px 'JetBrains Mono', monospace";
+  ctx.fillText(" ❯ _", 34, 526);
 
   ctx.fillStyle = "#9a958c";
-  ctx.font = "400 16px monospace";
-  ctx.fillText(" Qwen4-35B-A3B-4bit · strict · ctx ▓▓▓░░░ 56% · ↑23.4k ↓1.2k", 34, 566);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-function makeKeycapTexture(label, sublabel, bgHex, fgHex) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  ctx.fillStyle = bgHex;
-  ctx.fillRect(0, 0, 256, 256);
-
-  ctx.strokeStyle = "rgba(255,255,255,0.12)";
-  ctx.lineWidth = 6;
-  ctx.strokeRect(18, 18, 220, 220);
-
-  ctx.fillStyle = fgHex;
-  ctx.font = "600 24px monospace";
-  ctx.fillText(sublabel, 32, 66);
-
-  ctx.font = "700 40px monospace";
-  ctx.fillText(label, 32, 160);
+  ctx.font = "400 16px 'JetBrains Mono', monospace";
+  ctx.fillText(` Qwen4-35B-A3B-4bit · strict · ${sceneData.ctx}`, 34, 562);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -113,7 +142,7 @@ function initHarness3D() {
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -121,206 +150,90 @@ function initHarness3D() {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-  camera.position.set(0.15, 1.55, 7.6);
-  camera.lookAt(0, -0.1, 0);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+  camera.position.set(0, 0.35, 6.4);
+  camera.lookAt(0, 0, 0);
 
-  const machine = new THREE.Group();
-  machine.position.set(1.65, -0.05, 0);
-  scene.add(machine);
+  const monitor = new THREE.Group();
+  monitor.position.set(1.55, 0.05, 0);
+  scene.add(monitor);
 
-  // Materials
   const brushedAlu = new THREE.MeshStandardMaterial({
     color: 0xd8d4cb,
     metalness: 0.72,
     roughness: 0.28,
   });
   const darkAnodized = new THREE.MeshStandardMaterial({
-    color: 0x1d1e21,
-    metalness: 0.55,
-    roughness: 0.34,
+    color: 0x1b1c20,
+    metalness: 0.58,
+    roughness: 0.32,
   });
   const graphiteMat = new THREE.MeshStandardMaterial({
-    color: 0x2c2d31,
-    metalness: 0.4,
-    roughness: 0.48,
-  });
-  const brassScrewMat = new THREE.MeshStandardMaterial({
-    color: 0xd95d39,
-    metalness: 0.65,
-    roughness: 0.25,
+    color: 0x2b2c32,
+    metalness: 0.42,
+    roughness: 0.45,
   });
 
-  // LAYER 1 (TOP): Machined Display Enclosure + Recessed Glass + Rear Neck
-  const screenGroup = new THREE.Group();
   const outerBezel = new THREE.Mesh(
-    new RoundedBoxGeometry(3.85, 2.38, 0.24, 4, 0.06),
+    new RoundedBoxGeometry(4.25, 2.62, 0.24, 4, 0.06),
     darkAnodized
   );
   outerBezel.castShadow = true;
   outerBezel.receiveShadow = true;
-  screenGroup.add(outerBezel);
+  monitor.add(outerBezel);
 
   const innerTrim = new THREE.Mesh(
-    new RoundedBoxGeometry(3.58, 2.14, 0.05, 3, 0.02),
+    new RoundedBoxGeometry(3.98, 2.38, 0.05, 3, 0.02),
     graphiteMat
   );
   innerTrim.position.z = 0.105;
-  screenGroup.add(innerTrim);
+  monitor.add(innerTrim);
 
-  const screenTex = makeTerminalTexture(2);
-  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex });
-  const screenPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.46, 2.02), screenMat);
+  const screenMat = new THREE.MeshBasicMaterial({ map: makeTerminalTexture(0) });
+  const screenPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.86, 2.26), screenMat);
   screenPlane.position.z = 0.132;
-  screenGroup.add(screenPlane);
+  monitor.add(screenPlane);
 
   const glassCover = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.5, 2.06),
+    new THREE.PlaneGeometry(3.9, 2.3),
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.08,
       roughness: 0.08,
-      metalness: 0.0,
       reflectivity: 0.9,
       clearcoat: 1.0,
     })
   );
   glassCover.position.z = 0.136;
-  screenGroup.add(glassCover);
+  monitor.add(glassCover);
 
-  // Rear machined stand neck
+  // Machined stand neck & base foot
   const standNeck = new THREE.Mesh(
-    new RoundedBoxGeometry(0.7, 0.95, 0.22, 3, 0.03),
+    new RoundedBoxGeometry(0.62, 0.95, 0.18, 3, 0.03),
     brushedAlu
   );
-  standNeck.position.set(0, -1.25, -0.18);
-  standNeck.rotation.x = 0.18;
+  standNeck.position.set(0, -1.55, -0.22);
+  standNeck.rotation.x = 0.14;
   standNeck.castShadow = true;
-  screenGroup.add(standNeck);
+  monitor.add(standNeck);
 
-  screenGroup.position.set(0, 0.85, -0.45);
-  screenGroup.rotation.x = -0.09;
-  machine.add(screenGroup);
-
-  // LAYER 2 (MIDDLE): 4-Switch Mechanical Keycap Deck
-  const keysGroup = new THREE.Group();
-  const deckBody = new THREE.Mesh(
-    new RoundedBoxGeometry(3.85, 0.34, 1.38, 4, 0.05),
+  const standFoot = new THREE.Mesh(
+    new RoundedBoxGeometry(1.75, 0.09, 1.05, 3, 0.03),
     brushedAlu
   );
-  deckBody.castShadow = true;
-  deckBody.receiveShadow = true;
-  keysGroup.add(deckBody);
+  standFoot.position.set(0, -1.96, -0.05);
+  standFoot.castShadow = true;
+  standFoot.receiveShadow = true;
+  monitor.add(standFoot);
 
-  const switchRecess = new THREE.Mesh(
-    new RoundedBoxGeometry(3.56, 0.08, 1.04, 3, 0.02),
-    darkAnodized
-  );
-  switchRecess.position.y = 0.15;
-  keysGroup.add(switchRecess);
-
-  const keySpecs = [
-    { label: "READ", sub: "01", bg: "#1b1c1f", fg: "#f2efe9" },
-    { label: "WRITE", sub: "02", bg: "#1b1c1f", fg: "#f2efe9" },
-    { label: "EDIT", sub: "03", bg: "#d95d39", fg: "#ffffff" },
-    { label: "RUN", sub: "04", bg: "#1f6f54", fg: "#ffffff" },
-  ];
-
-  const keyMeshes = [];
-  const ledMeshes = [];
-  keySpecs.forEach((spec, i) => {
-    const x = -1.29 + i * 0.86;
-    const capTex = makeKeycapTexture(spec.label, spec.sub, spec.bg, spec.fg);
-    const sideMat = new THREE.MeshStandardMaterial({
-      color: spec.bg,
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    const topMat = new THREE.MeshStandardMaterial({
-      map: capTex,
-      roughness: 0.3,
-      metalness: 0.1,
-    });
-    // RoundedBoxGeometry uses 6 material groups; map top face (+Y is index 2)
-    const cap = new THREE.Mesh(
-      new RoundedBoxGeometry(0.74, 0.24, 0.78, 3, 0.045),
-      [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]
-    );
-    cap.position.set(x, 0.24, 0.04);
-    cap.castShadow = true;
-    keysGroup.add(cap);
-    keyMeshes.push({ mesh: cap, press: 0 });
-
-    const ledMat = new THREE.MeshStandardMaterial({
-      color: 0x333333,
-      emissive: 0xd95d39,
-      emissiveIntensity: 0,
-      roughness: 0.2,
-    });
-    const led = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16), ledMat);
-    led.position.set(x, 0.18, -0.44);
-    keysGroup.add(led);
-    ledMeshes.push(ledMat);
-  });
-
-  keysGroup.position.set(0, -0.68, 0.62);
-  keysGroup.rotation.x = 0.06;
-  machine.add(keysGroup);
-
-  // LAYER 3 (BOTTOM): Sandbox Containment Chassis with Corner Hex Screws
-  const sandboxGroup = new THREE.Group();
-  const basePlate = new THREE.Mesh(
-    new RoundedBoxGeometry(4.15, 0.24, 2.75, 4, 0.05),
-    graphiteMat
-  );
-  basePlate.castShadow = true;
-  basePlate.receiveShadow = true;
-  sandboxGroup.add(basePlate);
-
-  const rail = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new RoundedBoxGeometry(4.24, 0.32, 2.84, 2, 0.05)),
-    new THREE.LineBasicMaterial({ color: 0xd95d39, transparent: true, opacity: 0.6 })
-  );
-  rail.position.y = 0.04;
-  sandboxGroup.add(rail);
-
-  [
-    [-1.88, 1.18],
-    [1.88, 1.18],
-    [-1.88, -1.18],
-    [1.88, -1.18],
-  ].forEach(([sx, sz]) => {
-    const screw = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.06, 0.05, 6),
-      brassScrewMat
-    );
-    screw.position.set(sx, 0.125, sz);
-    sandboxGroup.add(screw);
-  });
-
-  sandboxGroup.position.set(0, -1.36, 0.15);
-  machine.add(sandboxGroup);
-
-  // Ground shadow catcher
-  const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 14),
-    new THREE.ShadowMaterial({ opacity: 0.14 })
-  );
-  shadowPlane.rotation.x = -Math.PI / 2;
-  shadowPlane.position.y = -1.62;
-  shadowPlane.receiveShadow = true;
-  scene.add(shadowPlane);
-
-  // Studio Lights
-  const keyLight = new THREE.DirectionalLight(0xfff8ee, 2.1);
-  keyLight.position.set(4.5, 7, 5.5);
+  const keyLight = new THREE.DirectionalLight(0xfff6ea, 2.1);
+  keyLight.position.set(4.5, 6.5, 5.5);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0xd9e4ff, 0.7);
-  rimLight.position.set(-5, 3, -3);
+  const rimLight = new THREE.DirectionalLight(0x7aa2f7, 0.65);
+  rimLight.position.set(-5, 2, -3);
   scene.add(rimLight);
 
   function resize() {
@@ -330,21 +243,17 @@ function initHarness3D() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    machine.position.x = w < 900 ? 0.1 : 1.65;
-    machine.scale.setScalar(w < 900 ? 0.78 : 1);
+    monitor.position.x = w < 900 ? 0 : 1.55;
+    monitor.scale.setScalar(w < 900 ? 0.72 : 1);
   }
   resize();
   window.addEventListener("resize", resize);
 
+  let currentTool = 0;
   const toolButtons = document.querySelectorAll(".tool-key");
   function selectTool(index) {
+    currentTool = index;
     toolButtons.forEach((b, idx) => b.classList.toggle("is-pressed", idx === index));
-    keyMeshes.forEach((k, idx) => {
-      k.press = idx === index ? 1 : 0;
-    });
-    ledMeshes.forEach((mat, idx) => {
-      mat.emissiveIntensity = idx === index ? 2.2 : 0;
-    });
     const nextTex = makeTerminalTexture(index);
     if (nextTex) {
       screenMat.map?.dispose();
@@ -352,8 +261,14 @@ function initHarness3D() {
       screenMat.needsUpdate = true;
     }
   }
+
+  let autoCycle = setInterval(() => {
+    selectTool((currentTool + 1) % TOOL_SCENES.length);
+  }, 3600);
+
   toolButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
+      clearInterval(autoCycle);
       if (!reducedMotion) {
         animate(
           btn,
@@ -362,15 +277,20 @@ function initHarness3D() {
         );
       }
       selectTool(Number(btn.getAttribute("data-tool-index") || 0));
+      autoCycle = setInterval(() => {
+        selectTool((currentTool + 1) % TOOL_SCENES.length);
+      }, 5000);
     });
   });
-  selectTool(2);
+  selectTool(0);
 
   let dragging = false;
   let lastX = 0;
   let lastY = 0;
-  let rotY = -0.26;
-  let rotX = 0.08;
+  let rotY = -0.22;
+  let rotX = 0.04;
+  let mouseX = 0;
+  let mouseY = 0;
 
   canvas.addEventListener("pointerdown", (e) => {
     dragging = true;
@@ -381,9 +301,11 @@ function initHarness3D() {
     dragging = false;
   });
   window.addEventListener("pointermove", (e) => {
+    mouseX = (e.clientX / window.innerWidth - 0.5) * 0.14;
+    mouseY = (e.clientY / window.innerHeight - 0.5) * 0.08;
     if (!dragging) return;
     rotY += (e.clientX - lastX) * 0.008;
-    rotX = Math.max(-0.35, Math.min(0.5, rotX + (e.clientY - lastY) * 0.006));
+    rotX = Math.max(-0.35, Math.min(0.4, rotX + (e.clientY - lastY) * 0.006));
     lastX = e.clientX;
     lastY = e.clientY;
   });
@@ -391,20 +313,62 @@ function initHarness3D() {
   const clock = new THREE.Clock();
   function renderFrame() {
     const t = clock.getElapsedTime();
-
-    keyMeshes.forEach((k) => {
-      const targetY = k.press ? 0.17 : 0.24;
-      k.mesh.position.y += (targetY - k.mesh.position.y) * 0.22;
-    });
-
-    const idleSway = reducedMotion || dragging ? 0 : Math.sin(t * 0.65) * 0.05;
-    machine.rotation.y += (rotY + idleSway - machine.rotation.y) * 0.08;
-    machine.rotation.x += (rotX - machine.rotation.x) * 0.08;
-
+    const idleSway = reducedMotion || dragging ? 0 : Math.sin(t * 0.6) * 0.04;
+    monitor.rotation.y += (rotY + mouseX + idleSway - monitor.rotation.y) * 0.08;
+    monitor.rotation.x += (rotX + mouseY - monitor.rotation.x) * 0.08;
     renderer.render(scene, camera);
     requestAnimationFrame(renderFrame);
   }
   renderFrame();
+}
+
+function initMotionChoreography() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const heroItems = document.querySelectorAll(
+    ".hero-kicker, .hero h1, .hero-copy, .cmd-strip, .hero-buttons"
+  );
+  if (heroItems.length) {
+    animate(
+      heroItems,
+      { opacity: [0, 1], y: [20, 0] },
+      { duration: 0.55, delay: stagger(0.07), ease: [0.22, 1, 0.36, 1] }
+    );
+  }
+
+  const pageHeroItems = document.querySelectorAll(".page-hero > *");
+  if (pageHeroItems.length) {
+    animate(
+      pageHeroItems,
+      { opacity: [0, 1], y: [14, 0] },
+      { duration: 0.45, delay: stagger(0.06), ease: [0.22, 1, 0.36, 1] }
+    );
+  }
+
+  document.querySelectorAll(".tool-key, .doc-card").forEach((card) => {
+    card.addEventListener("pointermove", (e) => {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    });
+  });
+
+  inView(
+    ".switch-grid, .doc-grid, .spec-section",
+    (info) => {
+      const target = info.target || info;
+      const children = target.querySelectorAll(
+        ".tool-key, .doc-card, .spec-aside, tbody tr, details"
+      );
+      const els = children.length ? children : [target];
+      animate(
+        els,
+        { opacity: [0, 1], y: [14, 0] },
+        { duration: 0.45, delay: stagger(0.045), ease: [0.22, 1, 0.36, 1] }
+      );
+    },
+    { amount: 0.12 }
+  );
 }
 
 function initScrollFallback() {
@@ -485,63 +449,6 @@ function initBuilder() {
       }
     });
   }
-}
-
-function initMotionChoreography() {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-  const heroItems = document.querySelectorAll(
-    ".hero-kicker, .hero h1, .hero-copy, .cmd-strip, .hero-buttons, .stage-wrap"
-  );
-  if (heroItems.length) {
-    animate(
-      heroItems,
-      { opacity: [0, 1], y: [18, 0] },
-      { duration: 0.55, delay: stagger(0.07), ease: [0.22, 1, 0.36, 1] }
-    );
-  }
-
-  const pageHeroItems = document.querySelectorAll(".page-hero > *");
-  if (pageHeroItems.length) {
-    animate(
-      pageHeroItems,
-      { opacity: [0, 1], y: [14, 0] },
-      { duration: 0.45, delay: stagger(0.06), ease: [0.22, 1, 0.36, 1] }
-    );
-  }
-
-  const stage = document.querySelector(".stage-hud");
-  if (stage) {
-    scroll(animate(stage, { opacity: [1, 0.2] }), {
-      target: document.querySelector(".hero") || undefined,
-      offset: ["start start", "end start"],
-    });
-  }
-
-  document.querySelectorAll(".tool-key, .doc-card").forEach((card) => {
-    card.addEventListener("pointermove", (e) => {
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    });
-  });
-
-  inView(
-    ".switch-grid, .doc-grid, .spec-section",
-    (info) => {
-      const target = info.target || info;
-      const children = target.querySelectorAll(
-        ".tool-key, .doc-card, .spec-aside, tbody tr, details"
-      );
-      const els = children.length ? children : [target];
-      animate(
-        els,
-        { opacity: [0, 1], y: [14, 0] },
-        { duration: 0.45, delay: stagger(0.045), ease: [0.22, 1, 0.36, 1] }
-      );
-    },
-    { amount: 0.12 }
-  );
 }
 
 initHarness3D();
