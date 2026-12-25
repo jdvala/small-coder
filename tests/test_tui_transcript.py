@@ -271,3 +271,20 @@ def test_wrapped_user_assistant_and_thinking_lines_keep_left_bars() -> None:
     assert all(row.startswith(" ▎ ") for row in user_rows)
     assert all(row.startswith(" ▎ ") for row in assistant_rows)
     assert all(row.startswith("  ┆ ") for row in thinking_rows)
+
+
+def test_markdown_code_highlighting_and_aligned_tables() -> None:
+    transcript = TranscriptState()
+    transcript.add_assistant_delta(
+        "```python\ndef add(a, b):\n    return a + 1  # ok\n```\n\n"
+        "| Name | Role |\n| --- | --- |\n| small-coder | harness |\n| ui | tui |"
+    )
+    lines = transcript.render_lines()
+    styles = {style for line in lines for style, _ in line}
+    plain = _plain(lines)
+    assert "class:transcript.code.keyword" in styles
+    assert "class:transcript.code.comment" in styles
+    assert "class:transcript.code.number" in styles
+    assert "Name        │ Role" in plain
+    assert "────────────┼────────" in plain
+    assert "small-coder │ harness" in plain

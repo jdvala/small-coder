@@ -161,26 +161,102 @@ def _render_markdown_line(raw: str) -> list[StyledLine]:
     return [_inline_fragments(raw)]
 
 
+_CODE_TOKEN_RE = re.compile(
+    r"(?P<comment>#.*$|//.*$)"
+    r"|(?P<string>'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\")"
+    r"|(?P<keyword>\b(?:async|await|break|class|const|continue|def|elif|else|except|"
+    r"False|finally|for|from|fn|func|if|import|in|is|lambda|let|match|None|not|or|"
+    r"pass|pub|raise|return|struct|True|try|type|var|while|with|yield|and|as)\b)"
+    r"|(?P<number>\b\d+(?:\.\d+)?\b)"
+)
+_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+
+
+def _highlight_code_line(raw: str) -> StyledLine:
+    """Apply lightweight syntax highlighting to one fenced-code line."""
+    if not raw:
+        return [_frag("transcript.code.block", "")]
+    fragments: StyledLine = []
+    pos = 0
+    for match in _CODE_TOKEN_RE.finditer(raw):
+        start, end = match.span()
+        if start > pos:
+            fragments.append(_frag("transcript.code.block", raw[pos:start]))
+        kind = match.lastgroup or "block"
+        style = f"transcript.code.{kind}"
+        fragments.append(_frag(style, raw[start:end]))
+        pos = end
+    if pos < len(raw):
+        fragments.append(_frag("transcript.code.block", raw[pos:]))
+    return fragments
+
+
+def _split_table_row(raw: str) -> list[str]:
+    stripped = raw.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _render_markdown_table(table_lines: list[str]) -> list[StyledLine]:
+    if len(table_lines) < 2 or not _TABLE_SEP_RE.match(table_lines[1]):
+        rendered: list[StyledLine] = []
+        for raw in table_lines:
+            rendered.extend(_render_markdown_line(raw))
+        return rendered
+    parsed = [_split_table_row(line) for idx, line in enumerate(table_lines) if idx != 1]
+    col_count = max(len(row) for row in parsed)
+    widths = [0] * col_count
+    for row in parsed:
+        for col_idx in range(col_count):
+            cell = row[col_idx] if col_idx < len(row) else ""
+            widths[col_idx] = max(widths[col_idx], len(cell))
+    out: list[StyledLine] = []
+    for row_idx, row in enumerate(parsed):
+        cells = [
+            (row[col_idx] if col_idx < len(row) else "").ljust(widths[col_idx])
+            for col_idx in range(col_count)
+        ]
+        style = "transcript.strong" if row_idx == 0 else "transcript.assistant"
+        row_text = " │ ".join(cells)
+        out.append([_frag("transcript.assistant.dim", "  "), _frag(style, row_text)])
+        if row_idx == 0:
+            sep_text = "─┼─".join("─" * w for w in widths)
+            out.append([_frag("transcript.rule", "  " + sep_text)])
+    return out
+
+
 def _render_markdown(text: str) -> list[StyledLine]:
     rendered: list[StyledLine] = []
+    table_buf: list[str] = []
     in_code = False
+
+    def _flush_table() -> None:
+        if table_buf:
+            rendered.extend(_render_markdown_table(table_buf))
+            table_buf.clear()
+
     for raw in _split_text_lines(text):
         fence = _FENCE_RE.match(raw)
         if fence is not None:
+            _flush_table()
             in_code = not in_code
             continue
         if in_code:
-            rendered.append(
-                [
-                    _frag("transcript.assistant.dim", "  │ "),
-                    _frag("transcript.code.block", raw),
-                ]
-            )
+            rendered.append([_frag("transcript.assistant.dim", "  │ "), *_highlight_code_line(raw)])
             continue
-        if not raw.strip():
+        stripped = raw.strip()
+        if stripped.startswith("|") and "|" in stripped[1:]:
+            table_buf.append(raw)
+            continue
+        _flush_table()
+        if not stripped:
             rendered.append([_frag("transcript.assistant", "")])
             continue
         rendered.extend(_render_markdown_line(raw))
+    _flush_table()
     return rendered
 
 

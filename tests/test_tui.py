@@ -1106,3 +1106,49 @@ def test_current_context_tokens_uses_last_response_not_cumulative_sum() -> None:
     ]
     assert _current_context_tokens(messages, fallback_tokens=140_000) == 18_500
     assert _current_context_tokens([], fallback_tokens=1_200) == 1_200
+
+
+@pytest.mark.anyio
+async def test_tui_welcome_theme_picker_find_jump_and_shell_shortcut(tmp_path: Path) -> None:
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+    (tmp_path / "kept.py").write_text("print('hi')\n", encoding="utf-8")
+    (tmp_path / "ignored.txt").write_text("skip\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+
+    from small_coder.ui.tui import list_project_files
+
+    files = list_project_files(tmp_path)
+    assert "kept.py" in files
+    assert "ignored.txt" not in files
+
+    settings = AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path))
+    tui = FullScreenTUI(settings=settings, history_path=tmp_path / "history.txt")
+    assert any("AGENTS.md loaded" in entry.text for entry in tui.transcript.entries)
+
+    tui._handle_slash("/theme")
+    assert tui._picker is not None
+    assert tui._picker.title == "Select Theme"
+    tui._picker = None
+
+    tui._handle_slash("/theme light")
+    assert tui._theme_name == "light"
+
+    tui._handle_slash("/hotkeys")
+    assert any("Alt+Up" in entry.text for entry in tui.transcript.entries)
+
+    tui.transcript.add_user("alpha question")
+    tui.transcript.add_assistant_delta("beta answer\n" * 20)
+    tui.transcript.add_user("gamma question")
+    tui.transcript_control.create_content(width=60, height=6)
+    assert tui.transcript_control.find_text("alpha")
+    assert tui.transcript_control.jump_to_user(1)
+
+    await tui._run_shell_shortcut("echo shell_ok", send_to_model=False)
+    assert any("shell_ok" in entry.text for entry in tui.transcript.entries)
+
+    tui._queue.append("queued prompt")
+    banner = "".join(part[1] for part in tui._queue_banner_fragments())
+    assert "Queued (1): queued prompt" in banner

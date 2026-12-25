@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import AsyncIterable, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from prompt_toolkit import Application
+from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.application.current import get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
@@ -37,9 +39,11 @@ from prompt_toolkit.layout import (
     Layout,
     UIContent,
     UIControl,
+    VSplit,
     Window,
 )
 from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import TextArea
@@ -99,7 +103,7 @@ from small_coder.core.plugins import PluginError, format_sync_back_summary, need
 from small_coder.core.settings import AppSettings, SandboxSettings, permission_mode_label
 from small_coder.sandbox import format_sandbox_error
 from small_coder.ui.display import format_token_count, format_tool_args, format_usage_summary
-from small_coder.ui.tui_theme import build_tui_style
+from small_coder.ui.tui_theme import build_tui_style, resolve_palette
 from small_coder.ui.tui_transcript import (
     StyledLine,
     TranscriptEntry,
@@ -127,8 +131,9 @@ _BANNER_SUBTITLES: tuple[tuple[str, str], ...] = (
 )
 _HELP_TEXT = (
     "Commands: /help · /tools · /settings · /usage · /compact · /clear · "
-    "/permissions <strict|read-only|auto|full> · /sync-back · /expand · /diffs · "
-    "/sandbox · /resume [id] · /sessions · /exit"
+    "/permissions <strict|read-only|auto|full> · /theme <dark|light|high-contrast> · "
+    "/find <text> · /hotkeys · /sync-back · /expand · /diffs · "
+    "/sandbox · /resume [id] · /sessions · /exit [--no-sync]"
 )
 _SHORTCUTS_TEXT = (
     "Enter send · Ctrl+J newline · / commands · Esc stop · "
@@ -163,12 +168,16 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/clear", "", "Clear conversation history and transcript"),
     SlashCommand("/new", "", "Wipe context and start a fresh session"),
     SlashCommand("/resume", "[id]", "Restore a saved session or the latest one"),
-    SlashCommand("/sessions", "", "List saved sessions"),
+    SlashCommand("/sessions", "", "List and pick saved sessions"),
+    SlashCommand("/theme", "[dark|light|high-contrast]", "Switch color theme"),
+    SlashCommand("/find", "<query>", "Search transcript for matching text"),
+    SlashCommand("/hotkeys", "", "Show keyboard shortcuts"),
     SlashCommand("/exit", "[--no-sync]", "Exit small-coder (--no-sync skips sandbox sync-back)"),
 )
 
 _SUBCOMMAND_CHOICES: dict[str, tuple[str, ...]] = {
     "/permissions": ("strict", "read-only", "auto", "full"),
+    "/theme": ("dark", "light", "high-contrast"),
     "/exit": ("--no-sync",),
 }
 
@@ -250,11 +259,40 @@ def _fuzzy_match(query: str, candidate: str) -> bool:
     return all(char in remaining for char in query)
 
 
+def _git_ls_files(resolved: Path, *, limit: int) -> list[str] | None:
+    """Return `.gitignore`-aware project files via `git ls-files`, or None outside git."""
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=resolved,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    files: list[str] = []
+    for raw in proc.stdout.splitlines():
+        path = raw.strip()
+        if not path or path.startswith(".") or "/." in path:
+            continue
+        files.append(path)
+        if len(files) >= limit:
+            break
+    return sorted(files)
+
+
 def list_project_files(root: Path, *, limit: int = _MAX_PROJECT_FILES) -> list[str]:
-    """List project-relative files while skipping heavy hidden/cache directories."""
+    """List project-relative files while skipping `.gitignore`d and cache directories."""
     resolved = root.resolve()
     if not resolved.exists():
         return []
+    git_files = _git_ls_files(resolved, limit=limit)
+    if git_files is not None:
+        return git_files
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(resolved):
         dirnames[:] = sorted(
@@ -412,6 +450,12 @@ def _context_pct_style(ctx_pct: int) -> str:
     return "footer"
 
 
+def _context_bar(ctx_pct: int, *, width: int = 6) -> str:
+    """Render a compact segmented context-usage bar."""
+    filled = max(0, min(width, round((ctx_pct / 100) * width)))
+    return ("▓" * filled) + ("░" * (width - filled))
+
+
 def format_footer_lines(
     state: SessionStatusState,
     *,
@@ -562,6 +606,57 @@ class TranscriptControl(UIControl):
     def scroll_to_bottom(self) -> None:
         self.follow = True
         self.scroll_offset = 0
+
+    def scroll_to_line(self, line_index: int) -> None:
+        """Scroll so `line_index` is visible near the top of the viewport."""
+        self._dirty = self._dirty or not self._wrapped
+        total = len(self._wrapped)
+        max_offset = max(0, total - self._last_height)
+        target_start = max(0, min(max_offset, line_index))
+        self.scroll_offset = max(0, max_offset - target_start)
+        self.follow = self.scroll_offset == 0
+
+    def jump_to_user(self, direction: int) -> bool:
+        """Jump to the previous (`-1`) or next (`+1`) user prompt entry."""
+        self._dirty = self._dirty or not self._wrapped
+        user_lines: list[int] = []
+        seen_entries: set[int] = set()
+        for line_idx, src in enumerate(self._line_sources):
+            if src is None or src in seen_entries:
+                continue
+            seen_entries.add(src)
+            if self.transcript.entries[src].kind == "user":
+                user_lines.append(line_idx)
+        if not user_lines:
+            return False
+        if direction < 0:
+            candidates = [idx for idx in user_lines if idx < self._visible_start]
+            target = candidates[-1] if candidates else user_lines[0]
+        else:
+            candidates = [idx for idx in user_lines if idx > self._visible_start]
+            if not candidates:
+                self.scroll_to_bottom()
+                return True
+            target = candidates[0]
+        self.scroll_to_line(target)
+        return True
+
+    def find_text(self, query: str) -> bool:
+        """Jump to the next transcript line matching `query` (case-insensitive)."""
+        needle = query.strip().lower()
+        if not needle:
+            return False
+        self._dirty = self._dirty or not self._wrapped
+        total = len(self._wrapped)
+        if total == 0:
+            return False
+        start = (self._visible_start + 1) % total
+        for offset in range(total):
+            idx = (start + offset) % total
+            if needle in _line_text(self._wrapped[idx]).lower():
+                self.scroll_to_line(idx)
+                return True
+        return False
 
     def _entry_index_at(self, event: MouseEvent) -> int | None:
         line_index = self._visible_start + event.position.y
@@ -1070,6 +1165,16 @@ def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
     return fragments
 
 
+@dataclass(slots=True)
+class PickerState:
+    """In-flight bottom-anchored selector state for interactive slash commands."""
+
+    title: str
+    items: list[tuple[str, str]]
+    index: int = 0
+    on_select: Callable[[str], None] = lambda _value: None
+
+
 class FullScreenTUI:
     """Owns one full-screen prompt-toolkit Application for an interactive session."""
 
@@ -1083,6 +1188,7 @@ class FullScreenTUI:
         remembered: set[RememberedApproval] | None = None,
         sessions_dir: Path | None = None,
         run_dir: Path | None = None,
+        theme: str = "dark",
     ) -> None:
         self.settings = settings
         self.permission_state = permission_state or PermissionSessionState()
@@ -1114,6 +1220,8 @@ class FullScreenTUI:
         self._cancel_requested = False
         self._should_exit = False
         self.skip_sync_back = False
+        self._theme_name = theme.strip().lower() or "dark"
+        self._picker: PickerState | None = None
         self._sandbox_notice: TranscriptEntry | None = None
         self._guard_notice: TranscriptEntry | None = None
         self._guard_reported_this_step = False
@@ -1143,7 +1251,27 @@ class FullScreenTUI:
         return FileHistory(str(resolved))
 
     def _add_welcome(self) -> None:
-        return None
+        if self.transcript.entries:
+            return
+        cwd = self.settings.sandbox.working_dir.name or str(self.settings.sandbox.working_dir)
+        agents_md = self.settings.sandbox.working_dir / "AGENTS.md"
+        agents_note = " · AGENTS.md loaded" if agents_md.is_file() else ""
+        self.transcript.add_notice(
+            f"Ready in {cwd} · {self.settings.sandbox.backend} · "
+            f"{self.settings.agent.model}{agents_note}\n"
+            "Tips: @file to reference · /help or /hotkeys · Ctrl+P safeguards · !cmd for shell",
+            tone="dim",
+        )
+
+    def set_theme(self, name: str) -> str:
+        """Apply a named palette (`dark`, `light`, `high-contrast`) to the live app."""
+        normalized = name.strip().lower()
+        if normalized not in ("dark", "light", "high-contrast"):
+            normalized = "dark"
+        self._theme_name = normalized
+        self.app.style = build_tui_style(resolve_palette(normalized))
+        self._refresh()
+        return normalized
 
     def _build_widgets(self) -> None:
         self.editor = TextArea(
@@ -1156,6 +1284,17 @@ class FullScreenTUI:
             wrap_lines=True,
             height=Dimension(min=3, max=15),
             style="class:editor",
+        )
+        if self.editor.control.input_processors is None:
+            self.editor.control.input_processors = []
+        self.editor.control.input_processors.append(
+            ConditionalProcessor(
+                AfterInput(
+                    "Ask anything, @file, /command, or !shell...",
+                    style="class:editor.placeholder",
+                ),
+                filter=Condition(lambda: not self.editor.buffer.text),
+            )
         )
         self.editor.window.dont_extend_height = Always()
         self.approval_control = FormattedTextControl(
@@ -1195,6 +1334,27 @@ class FullScreenTUI:
             height=Dimension(weight=1),
             style="class:transcript",
         )
+        self.scrollbar_window = Window(
+            FormattedTextControl(self._scrollbar_fragments),
+            width=1,
+            dont_extend_width=True,
+            style="class:scrollbar.background",
+        )
+        self.transcript_pane = VSplit([self.transcript_window, self.scrollbar_window])
+        self.queue_banner = Window(
+            FormattedTextControl(self._queue_banner_fragments),
+            height=1,
+            dont_extend_height=True,
+            wrap_lines=False,
+            style="class:queue.bar",
+        )
+        self.picker_window = Window(
+            FormattedTextControl(self._picker_fragments),
+            height=Dimension(min=2, max=8),
+            dont_extend_height=True,
+            wrap_lines=False,
+            style="class:picker",
+        )
         self.safeguards_window = Window(
             self.safeguards_control,
             height=Dimension(weight=1),
@@ -1231,7 +1391,7 @@ class FullScreenTUI:
                     self.header_window,
                     self.header_rule_window,
                     ConditionalContainer(
-                        content=self.transcript_window,
+                        content=self.transcript_pane,
                         filter=Condition(lambda: not self._show_safeguards),
                     ),
                     ConditionalContainer(
@@ -1241,6 +1401,14 @@ class FullScreenTUI:
                     ConditionalContainer(
                         content=self.approval_panel,
                         filter=Condition(lambda: self._pending_approval is not None),
+                    ),
+                    ConditionalContainer(
+                        content=self.picker_window,
+                        filter=Condition(lambda: self._picker is not None),
+                    ),
+                    ConditionalContainer(
+                        content=self.queue_banner,
+                        filter=Condition(lambda: bool(self._queue)),
                     ),
                     FloatContainer(
                         content=self.editor_container,
@@ -1411,6 +1579,60 @@ class FullScreenTUI:
             _text_fragment("editor.rule", "─" * right_width),
         ]
 
+    def _scrollbar_fragments(self) -> StyleAndTextTuples:
+        height = max(1, self.transcript_control._last_height)
+        total = len(self.transcript_control._wrapped)
+        if total <= height:
+            return [_text_fragment("scrollbar.background", " \n" * (height - 1) + " ")]
+        thumb_h = max(1, round((height / total) * height))
+        max_start = max(1, total - height)
+        top = round((self.transcript_control._visible_start / max_start) * (height - thumb_h))
+        rows = [
+            _text_fragment("scrollbar.button", "┃")
+            if top <= row < top + thumb_h
+            else _text_fragment("scrollbar.background", "│")
+            for row in range(height)
+        ]
+        fragments: StyleAndTextTuples = []
+        for idx, frag in enumerate(rows):
+            if idx:
+                fragments.append(_text_fragment("scrollbar.background", "\n"))
+            fragments.append(frag)
+        return fragments
+
+    def _queue_banner_fragments(self) -> StyleAndTextTuples:
+        if not self._queue:
+            return []
+        preview = self._queue[-1].replace("\n", " ").strip()
+        if len(preview) > 48:
+            preview = preview[:45] + "..."
+        return [
+            _text_fragment(
+                "queue.bar",
+                f" Queued ({len(self._queue)}): {preview} · Alt+Up edit · Esc cancel ",
+            )
+        ]
+
+    def _picker_fragments(self) -> StyleAndTextTuples:
+        picker = self._picker
+        if picker is None:
+            return []
+        fragments: StyleAndTextTuples = [
+            _text_fragment("picker.title", f" {picker.title} "),
+            _text_fragment("picker.hint", " ↑/↓ · Enter select · Esc cancel\n"),
+        ]
+        visible_start = max(0, picker.index - 5)
+        for idx, (value, desc) in enumerate(picker.items[visible_start : visible_start + 6]):
+            real_idx = visible_start + idx
+            selected = real_idx == picker.index
+            marker = " ▸ " if selected else "   "
+            style = "picker.selected" if selected else "picker"
+            line = f"{marker}{value}" + (f"  — {desc}" if desc else "")
+            if idx:
+                fragments.append(_text_fragment("picker", "\n"))
+            fragments.append(_text_fragment(style, line))
+        return fragments
+
     def _footer_fragments(self) -> StyleAndTextTuples:
         width = max(20, self._term_width())
         meta, usage = format_footer_lines(
@@ -1422,11 +1644,14 @@ class FullScreenTUI:
         ctx_pct = min(100, round((self.status.last_context_tokens / window) * 100))
         ctx_token = f"ctx {ctx_pct}%"
         ctx_style = _context_pct_style(ctx_pct)
+        ctx_display = f"ctx {_context_bar(ctx_pct)} {ctx_pct}%"
+        if len(meta) - len(ctx_token) + len(ctx_display) > width or width < 88:
+            ctx_display = ctx_token
         if ctx_token in meta:
             before, after = meta.split(ctx_token, 1)
             meta_fragments: StyleAndTextTuples = [
                 _text_fragment("footer", before),
-                _text_fragment(ctx_style, ctx_token),
+                _text_fragment(ctx_style, ctx_display),
                 _text_fragment("footer", after),
             ]
         else:
@@ -1452,7 +1677,7 @@ class FullScreenTUI:
         return Application(
             layout=self.layout,
             key_bindings=self._build_key_bindings(),
-            style=TUI_STYLE,
+            style=build_tui_style(resolve_palette(self._theme_name)),
             full_screen=True,
             mouse_support=True,
             before_render=_on_before_render,
@@ -1464,8 +1689,11 @@ class FullScreenTUI:
             lambda: self._pending_approval is not None and not self._deny_reason_mode
         )
         safeguards_active = Condition(lambda: self._show_safeguards)
-        editor_focus = has_focus(self.editor.buffer) & ~approval_active & ~safeguards_active
-        approval_focus = approval_active & ~safeguards_active
+        picker_active = Condition(lambda: self._picker is not None)
+        editor_focus = (
+            has_focus(self.editor.buffer) & ~approval_active & ~safeguards_active & ~picker_active
+        )
+        approval_focus = approval_active & ~safeguards_active & ~picker_active
 
         @kb.add("enter", filter=editor_focus)
         def _submit(event: KeyPressEvent) -> None:
@@ -1488,6 +1716,65 @@ class FullScreenTUI:
         @kb.add("c-p")
         def _toggle_safeguards(_event: KeyPressEvent) -> None:
             self.toggle_safeguards()
+
+        @kb.add("c-g", filter=editor_focus)
+        def _external_editor(_event: KeyPressEvent) -> None:
+            asyncio.create_task(self._open_external_editor())
+
+        @kb.add("c-f", filter=editor_focus)
+        def _find_prompt(_event: KeyPressEvent) -> None:
+            self.editor.buffer.text = "/find "
+            self.editor.buffer.cursor_position = len(self.editor.buffer.text)
+            self._refresh()
+
+        @kb.add("escape", "up", filter=editor_focus)
+        def _recall_queued(_event: KeyPressEvent) -> None:
+            if not self._queue:
+                return
+            recalled = self._queue.pop()
+            self.editor.buffer.text = recalled
+            self.editor.buffer.cursor_position = len(recalled)
+            self._refresh()
+
+        @kb.add("escape", Keys.PageUp)
+        def _jump_prev_user(_event: KeyPressEvent) -> None:
+            self.transcript_control.jump_to_user(-1)
+            self._refresh()
+
+        @kb.add("escape", Keys.PageDown)
+        def _jump_next_user(_event: KeyPressEvent) -> None:
+            self.transcript_control.jump_to_user(1)
+            self._refresh()
+
+        @kb.add("up", filter=picker_active)
+        @kb.add("k", filter=picker_active)
+        def _picker_up(_event: KeyPressEvent) -> None:
+            if self._picker is not None and self._picker.items:
+                self._picker.index = (self._picker.index - 1) % len(self._picker.items)
+                self._refresh()
+
+        @kb.add("down", filter=picker_active)
+        @kb.add("j", filter=picker_active)
+        def _picker_down(_event: KeyPressEvent) -> None:
+            if self._picker is not None and self._picker.items:
+                self._picker.index = (self._picker.index + 1) % len(self._picker.items)
+                self._refresh()
+
+        @kb.add("enter", filter=picker_active)
+        def _picker_select(_event: KeyPressEvent) -> None:
+            picker = self._picker
+            if picker is None or not picker.items:
+                return
+            value, _ = picker.items[picker.index]
+            self._picker = None
+            picker.on_select(value)
+            self._refresh()
+
+        @kb.add("escape", filter=picker_active)
+        @kb.add("q", filter=picker_active)
+        def _picker_cancel(_event: KeyPressEvent) -> None:
+            self._picker = None
+            self._refresh()
 
         @kb.add("up", filter=safeguards_active)
         @kb.add("k", filter=safeguards_active)
@@ -1686,6 +1973,12 @@ class FullScreenTUI:
         if text.startswith("/"):
             self._handle_slash(text)
             return False
+        if text.startswith("!"):
+            send_to_model = not text.startswith("!!")
+            cmd = text[2:].strip() if not send_to_model else text[1:].strip()
+            if cmd:
+                asyncio.create_task(self._run_shell_shortcut(cmd, send_to_model=send_to_model))
+            return False
         if self._busy:
             self._queue.append(text)
             self.transcript.add_notice(f"Queued: {text}", tone="dim")
@@ -1693,6 +1986,51 @@ class FullScreenTUI:
             return False
         self._start_turn(text)
         return False
+
+    async def _open_external_editor(self) -> None:
+        editor_cmd = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+        current = self.editor.buffer.text
+        with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(current)
+        try:
+            await run_in_terminal(lambda: subprocess.run([editor_cmd, str(tmp_path)], check=False))
+            edited = tmp_path.read_text(encoding="utf-8")
+            self.editor.buffer.text = edited.rstrip("\n")
+            self.editor.buffer.cursor_position = len(self.editor.buffer.text)
+        except OSError as exc:
+            self.transcript.add_notice(f"External editor failed: {exc}", tone="error")
+        finally:
+            tmp_path.unlink(missing_ok=True)
+            self._refresh()
+
+    async def _run_shell_shortcut(self, command: str, *, send_to_model: bool) -> None:
+        self.transcript.add_tool_call("run_command", command, call_id="")
+        self._refresh()
+        try:
+            proc = await asyncio.create_subprocess_shell(
+                command,
+                cwd=self.settings.sandbox.working_dir,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            stdout, _ = await proc.communicate()
+            output = stdout.decode("utf-8", errors="replace").strip()
+            code = proc.returncode or 0
+        except OSError as exc:
+            output = str(exc)
+            code = 1
+        self.transcript.add_tool_result(
+            "run_command",
+            output or f"[exit code: {code}]",
+            tool_name="run_command",
+            exit_code=code,
+            ok=code == 0,
+        )
+        self._refresh()
+        if send_to_model and not self._busy:
+            snippet = output[:4000] if output else "(no output)"
+            self._start_turn(f"I ran `{command}` (exit {code}). Output:\n```\n{snippet}\n```")
 
     def _start_turn(self, prompt: str) -> None:
         self.transcript.add_user(prompt)
@@ -1946,7 +2284,6 @@ class FullScreenTUI:
         elif cmd == "/clear":
             self.history.clear()
             self.transcript.clear()
-            self._add_welcome()
         elif cmd == "/new":
             self._new_session()
         elif cmd == "/resume":
@@ -1955,6 +2292,32 @@ class FullScreenTUI:
             self._show_sessions()
         elif cmd == "/permissions":
             self._set_permissions(arg)
+        elif cmd == "/theme":
+            if arg:
+                chosen = self.set_theme(arg)
+                self.transcript.add_notice(f"Theme set to {chosen}.", tone="dim")
+            else:
+                self._picker = PickerState(
+                    title="Select Theme",
+                    items=[
+                        ("dark", "Warm graphite dark theme"),
+                        ("light", "Light terminal theme"),
+                        ("high-contrast", "High-contrast dark theme"),
+                    ],
+                    on_select=self._apply_theme_choice,
+                )
+        elif cmd == "/find":
+            if not arg:
+                self.transcript.add_notice("Usage: /find <query>", tone="dim")
+            elif not self.transcript_control.find_text(arg):
+                self.transcript.add_notice(f"No match for {arg!r}.", tone="dim")
+        elif cmd == "/hotkeys":
+            self.transcript.add_notice(
+                "Shortcuts: Enter send · Ctrl+J newline · Ctrl+G external editor · "
+                "Ctrl+F find · Alt+PgUp/PgDn jump prompt · Alt+Up recall queued · "
+                "Ctrl+O expand tools · Ctrl+T thinking · Ctrl+P safeguards · Esc stop",
+                tone="dim",
+            )
         elif cmd == "/expand":
             expanded = self.transcript.toggle_tool_outputs()
             state = "expanded" if expanded else "collapsed"
@@ -1979,6 +2342,10 @@ class FullScreenTUI:
                 f"Unknown command {cmd!r}. Type /help for commands.", tone="error"
             )
         self._refresh()
+
+    def _apply_theme_choice(self, name: str) -> None:
+        chosen = self.set_theme(name)
+        self.transcript.add_notice(f"Theme set to {chosen}.", tone="dim")
 
     def _diff_titles(self) -> list[str]:
         """Return unique modified file titles from recorded diffs, preserving order."""
@@ -2072,17 +2439,24 @@ class FullScreenTUI:
         self._refresh()
 
     def _show_sessions(self) -> None:
-        """List saved sessions at the top of the transcript."""
+        """List saved sessions and open an interactive resume picker."""
         records = sessions_store.list_sessions(sessions_dir=self.sessions_dir)
         if not records:
             self.transcript.add_notice("No saved sessions yet.", tone="warning")
             return
+        items: list[tuple[str, str]] = []
         for meta in records:
             usage = format_usage_summary(meta.session_usage, 0.0)
             self.transcript.add_notice(
                 f"{meta.session_id}  {meta.updated_at:.0f}  {usage}",
                 tone="dim",
             )
+            items.append((meta.session_id, usage))
+        self._picker = PickerState(
+            title="Resume Session",
+            items=items,
+            on_select=lambda sid: self._resume_session(sid),
+        )
 
     def _new_session(self) -> None:
         """Wipe context, usage, and session permissions to start a fresh session."""
@@ -2128,6 +2502,18 @@ class FullScreenTUI:
             self.transcript.add_notice(
                 "Usage: /permissions <strict|read-only|auto|full|yolo>", tone="error"
             )
+            if not arg:
+                self._picker = PickerState(
+                    title="Select Permission Mode",
+                    items=[
+                        ("strict", "Ask before every tool call"),
+                        ("read-only", "Allow reads, ask for writes/shell"),
+                        ("auto", "Auto-approve safe edits, ask shell"),
+                        ("full", "Allow all workspace actions"),
+                        ("yolo", "Skip all permission checks"),
+                    ],
+                    on_select=lambda val: self._set_permissions(val),
+                )
             return
         self.settings = self.settings.model_copy(update={"permissions": updated_perms})
         self.status.settings = self.settings
@@ -2248,6 +2634,7 @@ async def run_fullscreen_repl(
     history_path: Path | None = None,
     resume: str | None = None,
     sessions_dir: Path | None = None,
+    theme: str = "dark",
 ) -> None:
     """Run an interactive full-screen TUI session until exit."""
     tui = FullScreenTUI(
@@ -2256,6 +2643,7 @@ async def run_fullscreen_repl(
         permission_state=permission_state,
         remembered=remembered,
         sessions_dir=sessions_dir,
+        theme=theme,
     )
     if resume is not None:
         tui._resume_session(resume)
