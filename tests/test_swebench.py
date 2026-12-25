@@ -30,13 +30,14 @@ def test_dataset_map_and_settings_preparation() -> None:
 
 
 def test_strip_workspace_capability_removes_existing_workspace() -> None:
+    from small_coder.core.agent import EnforceCoreTools
     from small_coder.core.plugins import LocalWorkspace
 
     local_cap = LocalWorkspace(working_dir=".")
     cap = DockerContainerCapability(container_id="abc123")
-    other = cast(AbstractCapability[Any], object())
-    filtered = _strip_workspace_capability([local_cap, cap, other])
-    assert filtered == [other]
+    keep = EnforceCoreTools()
+    filtered = _strip_workspace_capability([local_cap, cap, keep])
+    assert filtered == [keep]
 
 
 @pytest.mark.anyio

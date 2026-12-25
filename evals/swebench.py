@@ -328,7 +328,9 @@ def _prepare_swebench_settings(settings: AppSettings) -> AppSettings:
 def _strip_workspace_capability(
     capabilities: Sequence[AbstractCapability[Any]],
 ) -> list[AbstractCapability[Any]]:
-    return [cap for cap in capabilities if not hasattr(cap, "get_workspace")]
+    return [
+        cap for cap in capabilities if type(cap).get_workspace is AbstractCapability.get_workspace
+    ]
 
 
 async def solve_instance(
