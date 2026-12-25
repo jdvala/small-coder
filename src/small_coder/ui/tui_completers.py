@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,7 @@ _IGNORED_DIRS = frozenset(
 )
 _MAX_PROJECT_FILES = 2000
 _MAX_FILE_SUGGESTIONS = 50
+_FILE_CACHE_TTL_S = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,15 +174,24 @@ def list_project_files(root: Path, *, limit: int = _MAX_PROJECT_FILES) -> list[s
 class FileReferenceCompleter(Completer):
     """Fuzzy `@path` file reference completer inserted as plain paths."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, cache_ttl_s: float = _FILE_CACHE_TTL_S) -> None:
         self._root = root
+        self._cache_ttl_s = cache_ttl_s
         self._cache_root: Path | None = None
+        self._cache_time: float = 0.0
         self._files: list[str] = []
+
+    def invalidate(self) -> None:
+        """Clear the cached file list so the next completion rescans `root`."""
+        self._cache_root = None
 
     def _files_for_root(self) -> list[str]:
         resolved = self._root.resolve()
-        if resolved != self._cache_root:
+        now = time.monotonic()
+        expired = (now - self._cache_time) >= self._cache_ttl_s
+        if resolved != self._cache_root or expired:
             self._cache_root = resolved
+            self._cache_time = now
             self._files = list_project_files(resolved)
         return self._files
 
