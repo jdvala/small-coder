@@ -97,24 +97,6 @@ request_limit = 40
 tool_calls_limit = 80
 ```
 
----
-
-## 5. Benchmarking & Evaluation
-
-### Lightweight Local Eval Suite (`evals/`)
-Runs 6 self-contained, `pytest`-verified coding tasks in fresh temporary workspaces using `build_agent(...)`:
-
-```bash
-# Run with small-coder.mlx.toml
-make eval
-
-# Or customize config, model, task filter, or JSON output
-uv run python -m evals.runner --config small-coder.mlx.toml --output evals/results.json
-uv run python -m evals.runner --model ollama:qwen4 --task nested_indent
-```
-
-Reports pass/fail, elapsed time, requests, tool calls, `edit_file` retries, normalized-indent recoveries, syntax warnings, and `tok/s`.
-
 ### Terminal-Bench 2.0 via Harbor (`evals/harbor_agent.py`)
 `SmallCoderHarborAgent` bridges Harbor's `BaseEnvironment.exec(...)` into `pydantic_ai`'s `WorkspaceBackend` (`HarborWorkspaceBackend`), so `small-coder` runs on your host (reaching your local MLX/Ollama server directly) while all 4 tools execute inside Harbor's Docker task container:
 
