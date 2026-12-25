@@ -13,8 +13,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import AsyncIterable, Callable, Generator, Iterator, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterable, Callable, Generator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,8 +22,6 @@ from prompt_toolkit import Application
 from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.application.current import get_app
 from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.completion import CompleteEvent, Completer, Completion
-from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Always, Condition, has_focus
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.history import FileHistory, History
@@ -54,7 +52,6 @@ from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
     ModelMessage,
-    ModelResponse,
     ModelResponseRejectedEvent,
     PartDeltaEvent,
     PartStartEvent,
@@ -100,9 +97,27 @@ from small_coder.core.permissions import (
     build_chunked_diff,
 )
 from small_coder.core.plugins import PluginError, format_sync_back_summary, needs_project_sync
-from small_coder.core.settings import AppSettings, SandboxSettings, permission_mode_label
+from small_coder.core.settings import AppSettings, permission_mode_label
 from small_coder.sandbox import format_sandbox_error
-from small_coder.ui.display import format_token_count, format_tool_args, format_usage_summary
+from small_coder.ui.display import format_tool_args, format_usage_summary
+from small_coder.ui.tui_completers import (  # noqa: F401
+    FileReferenceCompleter,
+    PromptCompleter,
+    SlashCommandCompleter,
+    _is_no_sync_exit,
+    list_project_files,
+)
+from small_coder.ui.tui_status import (  # noqa: F401
+    SessionStatusState,
+    _context_bar,
+    _context_pct_style,
+    _current_context_tokens,
+    _truncate_delimited,
+    format_footer_line,
+    format_footer_lines,
+    format_sandbox_label,
+    format_status_bar_lines,
+)
 from small_coder.ui.tui_theme import build_tui_style, resolve_palette
 from small_coder.ui.tui_transcript import (
     StyledLine,
@@ -135,74 +150,7 @@ _HELP_TEXT = (
     "/find <text> · /hotkeys · /sync-back · /expand · /diffs · "
     "/sandbox · /resume [id] · /sessions · /exit [--no-sync]"
 )
-_SHORTCUTS_TEXT = (
-    "Enter send · Ctrl+J newline · / commands · Esc stop · Ctrl+O output · Ctrl+T thinking"
-)
 
-
-@dataclass(frozen=True, slots=True)
-class SlashCommand:
-    """Metadata for one interactive slash command."""
-
-    name: str
-    args_hint: str = ""
-    description: str = ""
-
-
-SLASH_COMMANDS: tuple[SlashCommand, ...] = (
-    SlashCommand("/help", "", "Show commands and keyboard shortcuts"),
-    SlashCommand("/tools", "", "Show active core and plugin tools"),
-    SlashCommand("/settings", "", "Show model, sandbox, and permission config"),
-    SlashCommand(
-        "/permissions",
-        "<strict|read-only|auto|full>",
-        "Switch permission mode for this session",
-    ),
-    SlashCommand("/diffs", "", "Show recorded file diffs"),
-    SlashCommand("/sandbox", "", "Show active sandbox status and settings"),
-    SlashCommand("/sync-back", "", "Copy changed files from sandbox to host"),
-    SlashCommand("/expand", "", "Toggle expanded tool output and diffs"),
-    SlashCommand("/usage", "", "Show cumulative token usage and context %"),
-    SlashCommand("/compact", "", "Compact conversation history now"),
-    SlashCommand("/clear", "", "Clear conversation history and transcript"),
-    SlashCommand("/new", "", "Wipe context and start a fresh session"),
-    SlashCommand("/resume", "[id]", "Restore a saved session or the latest one"),
-    SlashCommand("/sessions", "", "List and pick saved sessions"),
-    SlashCommand("/theme", "[dark|light|high-contrast]", "Switch color theme"),
-    SlashCommand("/find", "<query>", "Search transcript for matching text"),
-    SlashCommand("/hotkeys", "", "Show keyboard shortcuts"),
-    SlashCommand("/exit", "[--no-sync]", "Exit small-coder (--no-sync skips sandbox sync-back)"),
-)
-
-_SUBCOMMAND_CHOICES: dict[str, tuple[str, ...]] = {
-    "/permissions": ("strict", "read-only", "auto", "full"),
-    "/theme": ("dark", "light", "high-contrast"),
-    "/exit": ("--no-sync",),
-}
-
-
-def _is_no_sync_exit(cmd: str, arg: str) -> bool:
-    """Return True when an exit command requests skipping sandbox sync-back."""
-    return cmd == "/exit!" or arg.strip().lower() in ("--no-sync", "no-sync", "nosync")
-
-
-_FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@]*)$")
-_IGNORED_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        "__pycache__",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".mypy_cache",
-        "dist",
-        "build",
-    }
-)
-_MAX_PROJECT_FILES = 2000
-_MAX_FILE_SUGGESTIONS = 50
 _MAX_DIFF_LISTING = 8
 _STREAM_REFRESH_INTERVAL = 0.04
 
@@ -212,272 +160,6 @@ _PERMISSION_MODES: dict[str, tuple[str, bool]] = {
     "auto": ("auto", False),
     "full": ("full", False),
 }
-
-
-class SlashCommandCompleter(Completer):
-    """Responsive slash-command and subcommand completer with inline descriptions."""
-
-    def __init__(self, commands: Sequence[SlashCommand] = SLASH_COMMANDS) -> None:
-        self._commands = tuple(commands)
-
-    def get_completions(
-        self, document: Document, complete_event: CompleteEvent
-    ) -> Iterator[Completion]:
-        _ = complete_event
-        text = document.text_before_cursor
-        if "\n" in text or not text.lstrip().startswith("/"):
-            return
-
-        stripped = text.lstrip()
-        if " " not in stripped:
-            prefix = stripped.lower()
-            for cmd in self._commands:
-                if cmd.name.startswith(prefix):
-                    label = f"{cmd.name} {cmd.args_hint}".strip()
-                    yield Completion(
-                        cmd.name,
-                        start_position=-len(stripped),
-                        display=label,
-                        display_meta=cmd.description,
-                    )
-            return
-
-        head, _, rest = stripped.partition(" ")
-        sub_prefix = rest.lstrip()
-        if " " in sub_prefix:
-            return
-        for choice in _SUBCOMMAND_CHOICES.get(head.lower(), ()):
-            if choice.startswith(sub_prefix.lower()):
-                yield Completion(choice, start_position=-len(sub_prefix), display=choice)
-
-
-def _fuzzy_match(query: str, candidate: str) -> bool:
-    if not query or query in candidate:
-        return True
-    remaining = iter(candidate)
-    return all(char in remaining for char in query)
-
-
-def _git_ls_files(resolved: Path, *, limit: int) -> list[str] | None:
-    """Return `.gitignore`-aware project files via `git ls-files`, or None outside git."""
-    try:
-        proc = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=resolved,
-            capture_output=True,
-            text=True,
-            timeout=1.5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    files: list[str] = []
-    for raw in proc.stdout.splitlines():
-        path = raw.strip()
-        if not path or path.startswith(".") or "/." in path:
-            continue
-        files.append(path)
-        if len(files) >= limit:
-            break
-    return sorted(files)
-
-
-def list_project_files(root: Path, *, limit: int = _MAX_PROJECT_FILES) -> list[str]:
-    """List project-relative files while skipping `.gitignore`d and cache directories."""
-    resolved = root.resolve()
-    if not resolved.exists():
-        return []
-    git_files = _git_ls_files(resolved, limit=limit)
-    if git_files is not None:
-        return git_files
-    files: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(resolved):
-        dirnames[:] = sorted(
-            name for name in dirnames if name not in _IGNORED_DIRS and not name.startswith(".")
-        )
-        for name in sorted(filenames):
-            if name.startswith("."):
-                continue
-            files.append((Path(dirpath) / name).relative_to(resolved).as_posix())
-            if len(files) >= limit:
-                return files
-    return files
-
-
-class FileReferenceCompleter(Completer):
-    """Fuzzy `@path` file reference completer inserted as plain paths."""
-
-    def __init__(self, root: Path) -> None:
-        self._root = root
-        self._cache_root: Path | None = None
-        self._files: list[str] = []
-
-    def _files_for_root(self) -> list[str]:
-        resolved = self._root.resolve()
-        if resolved != self._cache_root:
-            self._cache_root = resolved
-            self._files = list_project_files(resolved)
-        return self._files
-
-    def get_completions(
-        self, document: Document, complete_event: CompleteEvent
-    ) -> Iterator[Completion]:
-        _ = complete_event
-        before = document.text_before_cursor
-        match = _FILE_REF_RE.search(before)
-        if match is None:
-            return
-        query = match.group(1).lower()
-        ranked: list[tuple[int, int, str]] = []
-        for path in self._files_for_root():
-            lower = path.lower()
-            if not _fuzzy_match(query, lower):
-                continue
-            rank = 0 if lower.startswith(query) else (1 if query in lower else 2)
-            ranked.append((rank, len(path), path))
-        ranked.sort()
-        start = -(len(match.group(1)) + 1)
-        for _, _, path in ranked[:_MAX_FILE_SUGGESTIONS]:
-            yield Completion(path, start_position=start, display=path, display_meta="file")
-
-
-class PromptCompleter(Completer):
-    """Combine slash command and `@file` reference completions."""
-
-    def __init__(self, working_dir: Path) -> None:
-        self._slash = SlashCommandCompleter()
-        self._files = FileReferenceCompleter(working_dir)
-
-    def get_completions(
-        self, document: Document, complete_event: CompleteEvent
-    ) -> Iterator[Completion]:
-        yield from self._slash.get_completions(document, complete_event)
-        yield from self._files.get_completions(document, complete_event)
-
-
-def format_sandbox_label(settings: SandboxSettings, ref: WorkspaceRef | None) -> str:
-    """Format a compact sandbox label including active container ID when attached."""
-    if ref is None:
-        if settings.backend == "local":
-            name = settings.working_dir.name or str(settings.working_dir)
-            return f"local:{name}"
-        return f"{settings.backend}:lazy"
-    if ref.provider == "local":
-        name = Path(ref.id).name or ref.id
-        return f"local:{name}"
-    short_id = ref.id.removeprefix("pydantic-ai-")
-    if len(short_id) > 10:
-        short_id = short_id[:10]
-    return f"{ref.provider}:{short_id}"
-
-
-def _current_context_tokens(messages: list[ModelMessage], fallback_tokens: int) -> int:
-    """Return the latest request's context size rather than cumulative turn tokens."""
-    for msg in reversed(messages):
-        if isinstance(msg, ModelResponse):
-            usage = getattr(msg, "usage", None)
-            if usage is not None and usage.input_tokens:
-                return usage.input_tokens + usage.output_tokens
-    return fallback_tokens
-
-
-@dataclass
-class SessionStatusState:
-    """Mutable session metrics displayed in the fixed footer."""
-
-    settings: AppSettings
-    session_usage: RunUsage = field(default_factory=RunUsage)
-    active_workspace_ref: WorkspaceRef | None = None
-    last_context_tokens: int = 0
-    last_turn_summary: str = ""
-    live_status: str = ""
-
-
-def format_footer_line(
-    state: SessionStatusState,
-    *,
-    width: int,
-    scrolled: bool = False,
-) -> str:
-    """Build the width-aware metadata footer line."""
-    perm = permission_mode_label(state.settings.permissions)
-    sandbox = format_sandbox_label(state.settings.sandbox, state.active_workspace_ref)
-    window = max(1, state.settings.agent.context_window)
-    ctx_pct = min(100, round((state.last_context_tokens / window) * 100))
-    cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
-    scroll = " · ↑ scrolled" if scrolled else ""
-    usage = state.session_usage
-    uncached_in = max(0, usage.input_tokens - usage.cache_read_tokens)
-    totals = f"↑{format_token_count(uncached_in)} ↓{format_token_count(usage.output_tokens)}"
-    if usage.cache_read_tokens:
-        totals = f"{totals} · cached {format_token_count(usage.cache_read_tokens)}"
-    full = (
-        f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
-        f"ctx {ctx_pct}% · {totals}{scroll}"
-    )
-    if len(full) <= width:
-        return full
-    compact = f" {cwd} · {state.settings.agent.model} · {perm} · ctx {ctx_pct}% · {totals}{scroll}"
-    if len(compact) <= width:
-        return compact
-    return compact[: max(1, width)]
-
-
-def _truncate_delimited(text: str, *, width: int, sep: str = " · ") -> str:
-    """Truncate delimited text on separator boundaries when possible."""
-    if len(text) <= width:
-        return text
-    if width <= 1:
-        return text[: max(1, width)]
-    parts = text.split(sep)
-    if len(parts) == 1:
-        return text[:width]
-    kept = parts[0]
-    for part in parts[1:]:
-        candidate = f"{kept}{sep}{part}"
-        if len(candidate) > width:
-            break
-        kept = candidate
-    return kept[:width]
-
-
-def _context_pct_style(ctx_pct: int) -> str:
-    """Return semantic style token for context usage percentage."""
-    if ctx_pct >= 90:
-        return "transcript.error"
-    if ctx_pct >= 70:
-        return "footer.strong"
-    return "footer"
-
-
-def _context_bar(ctx_pct: int, *, width: int = 6) -> str:
-    """Render a compact segmented context-usage bar."""
-    filled = max(0, min(width, round((ctx_pct / 100) * width)))
-    return ("▓" * filled) + ("░" * (width - filled))
-
-
-def format_footer_lines(
-    state: SessionStatusState,
-    *,
-    width: int,
-    scrolled: bool = False,
-) -> tuple[str, str]:
-    """Build the two-line footer: session metadata plus last turn usage or hints."""
-    meta = format_footer_line(state, width=width, scrolled=scrolled)
-    if state.live_status:
-        usage_line = _truncate_delimited(f" {state.live_status}", width=width)
-    elif state.last_turn_summary:
-        usage_line = _truncate_delimited(f" {state.last_turn_summary}", width=width)
-    else:
-        usage_line = _truncate_delimited(f" {_SHORTCUTS_TEXT}", width=width)
-    return meta, usage_line
-
-
-def format_status_bar_lines(state: SessionStatusState, *, width: int) -> tuple[str, str]:
-    """Backward-compatible two-line status summary for tests and narrow terminals."""
-    return format_footer_lines(state, width=width)
 
 
 def _approval_choice_for_key(key: str, *, person_only: bool) -> ApprovalOutcome | None:
