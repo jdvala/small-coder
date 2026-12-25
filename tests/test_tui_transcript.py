@@ -34,7 +34,10 @@ def test_streaming_assistant_and_thinking_append_to_same_entry() -> None:
     collapsed = _plain(transcript.render_lines())
     assert "❯ Hello" in collapsed
     assert "Hi there" in collapsed
-    assert "✦ Thinking" in collapsed
+    assert "  Thinking" in collapsed
+    thinking_line = collapsed.splitlines()[-1]
+    assert "✦" not in thinking_line
+    assert "▸" not in thinking_line
     assert "chars)" not in collapsed
     assert "plan more" not in collapsed
 
@@ -246,9 +249,18 @@ def test_start_thinking_renders_immediately_below_user_prompt() -> None:
     transcript.add_user("Hi")
     transcript.start_thinking()
     rendered = _plain(transcript.render_lines())
-    assert rendered == " ▎ ❯ Hi \n\n  ▸ ✦ Thinking..."
+    assert rendered == " ▎ ❯ Hi \n\n  Thinking..."
+    transcript.thinking_phase = 0
+    phase0_styles = [style for style, _ in transcript.render_lines()[-1]]
+    transcript.thinking_phase = 3
+    phase3_styles = [style for style, _ in transcript.render_lines()[-1]]
+    assert "class:transcript.thinking.glow" in phase0_styles
+    assert "class:transcript.thinking.dim" in phase0_styles
+    assert phase0_styles != phase3_styles
     transcript.add_thinking_delta("plan")
-    assert "  ▸ ✦ Thinking" in _plain(transcript.render_lines())
+    assert "  Thinking..." in _plain(transcript.render_lines())
+    assert "✦" not in _plain(transcript.render_lines())
+    assert "▸" not in _plain(transcript.render_lines())
     assert "chars)" not in _plain(transcript.render_lines())
 
 
