@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>small-coder — Precision 4-Tool Coding Harness for Local Models</title>
+    <title>small-coder — 4-Tool Coding Harness for Local Models</title>
     <meta
       name="description"
       content="Minimal 4-tool coding harness built on pydantic-ai and pydantic-ai-harness, tuned for 20B–35B local models on MLX and Ollama."
@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="styles.css" />
@@ -19,262 +19,178 @@
   <body>
     <div id="scroll-progress" aria-hidden="true"></div>
 
-    <header class="site-nav">
-      <div class="nav-inner">
-        <a class="brand" href="#top">
-          <span class="brand-mark">❯</span>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="wordmark" href="#top">
+          <span class="wordmark-box">❯</span>
           <span>small-coder</span>
         </a>
-        <nav class="nav-links" aria-label="Primary">
-          <a href="#tui">TUI</a>
-          <a href="#features">Guardrails</a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="#tools">4 Tools</a>
+          <a href="#guardrails">Guardrails</a>
           <a href="#tutorials">Tutorials</a>
           <a href="#api">API</a>
           <a href="#cli">CLI</a>
           <a href="#evals">SWE-bench</a>
         </nav>
-        <div class="nav-cta">
-          <button class="btn btn-ghost" id="open-shortcuts" type="button">Shortcuts</button>
-          <button class="btn btn-primary" id="open-builder" type="button">CLI Builder</button>
+        <div class="top-actions">
+          <button class="btn" id="open-shortcuts" type="button">Shortcuts</button>
+          <button class="btn btn-accent" id="open-builder" type="button">CLI Builder</button>
         </div>
       </div>
     </header>
 
     <main id="top">
       <section class="hero">
-        <canvas id="hero-canvas" aria-hidden="true"></canvas>
-        <div class="hero-vignette" aria-hidden="true"></div>
-        <div class="hero-inner">
-          <div class="hero-content">
-            <span class="eyebrow">
-              <span class="pulse-dot"></span>
-              v0.1.0 · 4-Tool Local Model Harness
-            </span>
-            <h1>Small models, <em>surgical</em> execution.</h1>
-            <p class="hero-sub">
-              20B–35B local models on MLX and Ollama get trapped in thinking loops, miss
-              indentation on edits, and blow past context limits. <strong>small-coder</strong>
-              keeps only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>,
-              and <code>run_command</code>—wrapping them in 20+ zero-tool safeguards.
-            </p>
-            <div class="install-bar">
-              <code>uv sync --dev &amp;&amp; uv run small-coder</code>
-              <button
-                class="btn btn-ghost copy-btn"
-                data-copy="uv sync --dev && uv run small-coder"
-                type="button"
-              >
-                Copy
-              </button>
-            </div>
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="#tutorials">Read Tutorials</a>
-              <a class="btn" href="#api">Explore Python API</a>
-              <a class="btn btn-ghost" href="#tui">Interactive TUI</a>
-            </div>
+        <div>
+          <div class="hero-kicker">v0.1.0 · pydantic-ai · MLX &amp; Ollama</div>
+          <h1>A 4-tool coding machine built for <span>local models</span>.</h1>
+          <p class="hero-copy">
+            20B–35B models stall in thinking loops, miss indentation in diffs, and blow context.
+            <strong>small-coder</strong> strips the toolset down to four physical switches—and runs
+            every safeguard underneath as zero-tool hooks.
+          </p>
+          <div class="cmd-strip">
+            <code>uv sync --dev &amp;&amp; uv run small-coder</code>
+            <button
+              class="btn copy-btn"
+              data-copy="uv sync --dev && uv run small-coder"
+              type="button"
+            >
+              Copy
+            </button>
+          </div>
+          <div class="hero-buttons">
+            <a class="btn btn-accent" href="#tutorials">Tutorials</a>
+            <a class="btn" href="#api">Python API</a>
+            <a class="btn" href="#evals">SWE-bench</a>
           </div>
         </div>
-        <div class="orbit-hint">3D Core · Drag to orbit · 4-Tool Invariant</div>
-      </section>
 
-      <section class="telemetry-strip" aria-label="Key metrics">
-        <div class="telemetry-grid">
-          <div class="stat-cell">
-            <div class="stat-val">4 <span>tools</span></div>
-            <div class="stat-label">Strict toolset invariant enforced</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">32<span>k</span></div>
-            <div class="stat-label">Default max output tokens (128k ctx)</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">167 <span>tests</span></div>
-            <div class="stat-label">Verified with ruff, ty &amp; pytest</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-val">5 <span>backends</span></div>
-            <div class="stat-label">local · apple-container · docker · boxlite · smol</div>
+        <div class="stage-wrap">
+          <canvas id="scene-canvas" aria-label="Interactive 3D small-coder terminal and 4-tool stack"></canvas>
+          <div class="stage-controls">
+            <span class="stage-caption">3D Harness · Drag to orbit · Click keys below</span>
+            <button class="btn" id="toggle-explode" type="button">Explode Layers</button>
           </div>
         </div>
       </section>
 
-      <section class="section reveal" id="tui">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">Full-Screen Terminal Interface</div>
-            <h2>Built for live steering, not blind waiting.</h2>
-          </div>
-          <div class="hero-actions">
-            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="dark" type="button">Dark</button>
-            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="light" type="button">Light</button>
-            <button class="btn btn-ghost tui-theme-btn" data-tui-theme="high-contrast" type="button">High Contrast</button>
-            <button class="btn btn-primary" id="replay-tui" type="button">Replay Turn</button>
-          </div>
-        </div>
-
-        <div class="tui-frame" id="tui-preview" data-theme="dark">
-          <div class="tui-chrome">
-            <div class="tui-dots"><span></span><span></span><span></span></div>
-            <span>small-coder · mlx-community/Qwen4-35B-A3B-4bit · strict</span>
-            <span>ctx ▓▓▓░░░ 56%</span>
-          </div>
-          <div class="tui-body" id="tui-stream">
-            <div class="tui-header-block">╭─╮   small-coder                          │ /help · /tools · /exit
-│❯│   Coding Harness for Small Models      │ /permissions &lt;strict|auto|full&gt;
-╰─╯   Tools - read · write · edit · shell  │ Enter send · Esc stop · ^O/^T/^P
-v0.1.0                                  small-coder · Qwen4-35B   strict</div>
-            <div class="tui-user">❯ Fix pagination off-by-one in paginator.py and run pytest</div>
-            <details class="tui-guard" open>
-              <summary>↻ Thinking interrupted at 8000 tokens — switched to thinking=off, temp=0</summary>
-              <pre>What were you thinking before you were interrupted:
-- paginator.py slices page * page_size instead of (page - 1) * page_size.
-- Next: patch paginator.py and run pytest -q.</pre>
-            </details>
-            <div class="tui-tool">● Ran edit_file — paginator.py · matched with normalized indentation (+1 −1)</div>
-            <div class="tui-tool">● Ran run_command — pytest -q · exit 0 · 12 passed in 0.41s</div>
-            <div class="tui-assistant">
-              ✦ Fixed 1-indexed slicing in <code>paginator.py</code> and verified all 12 tests pass.
-            </div>
-          </div>
-          <div class="tui-footer">
-            <span>small-coder · Qwen4-35B-A3B-4bit · strict · apple-container · ↑23.4k ↓1.2k</span>
-            <span class="ctx-pill">ctx ▓▓▓░░░ 56%</span>
-          </div>
+      <section class="switchboard" id="tools" aria-label="Interactive 4-tool switches">
+        <div class="switch-grid">
+          <button class="tool-key" data-tool-index="0" type="button">
+            <span class="tool-key-num">01 / FS</span>
+            <span class="tool-key-name">read_file</span>
+            <p class="tool-key-desc">Bounded 250-line / 12k-char reads with deduplication across turns.</p>
+          </button>
+          <button class="tool-key" data-tool-index="1" type="button">
+            <span class="tool-key-num">02 / FS</span>
+            <span class="tool-key-name">write_file</span>
+            <p class="tool-key-desc">Creates or overwrites files with immediate Python/JSON/TOML syntax check.</p>
+          </button>
+          <button class="tool-key" data-tool-index="2" type="button">
+            <span class="tool-key-num">03 / DIFF</span>
+            <span class="tool-key-name">edit_file</span>
+            <p class="tool-key-desc">Normalized-indentation fallback + closest-snippet hints when matches drift.</p>
+          </button>
+          <button class="tool-key" data-tool-index="3" type="button">
+            <span class="tool-key-num">04 / EXEC</span>
+            <span class="tool-key-name">run_command</span>
+            <p class="tool-key-desc">Sandboxed shell with persistent cwd, output caps, and git commit/merge guard.</p>
+          </button>
         </div>
       </section>
 
-      <section class="section reveal" id="features">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">Zero-Tool Safeguard Architecture</div>
-            <h2>13 capabilities tuned for local models.</h2>
-          </div>
-          <p class="section-desc">
-            Every guardrail runs in lifecycle hooks without bloating the model's tool schema.
+      <section class="spec-section" id="guardrails">
+        <div class="spec-aside">
+          <div class="spec-num">01 / ZERO-TOOL GUARDRAILS</div>
+          <h2>Everything that keeps 35B models unstuck.</h2>
+          <p>
+            Every safeguard runs in <code>AbstractCapability</code> hooks—never adding extra tools to
+            the model's schema.
           </p>
         </div>
-
-        <div class="filter-bar">
-          <div class="filter-tabs" role="tablist" aria-label="Feature categories">
-            <button class="tab-btn is-active" data-filter="all" type="button">All (13)</button>
-            <button class="tab-btn" data-filter="guardrails" type="button">Guardrails</button>
-            <button class="tab-btn" data-filter="ui" type="button">TUI &amp; CLI</button>
-            <button class="tab-btn" data-filter="sandbox" type="button">Sandboxes</button>
-            <button class="tab-btn" data-filter="evals" type="button">Evals</button>
-          </div>
-          <input
-            class="search-input"
-            id="feature-search"
-            type="search"
-            placeholder="Filter features (e.g. thinking, table, git)..."
-            aria-label="Filter features"
-          />
-        </div>
-
-        <div class="cards-grid" id="feature-cards">
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Strict 4-Tool Core</h3>
-            <p>Exposes only <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, and <code>run_command</code>; <code>EnforceCoreTools</code> blocks extra tools unless opted in.</p>
-          </article>
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Thinking Budget &amp; Recovery</h3>
-            <p><code>ThinkingBudgetDetector</code> bounds reasoning via <code>max_thinking_tokens</code>, summarizes into ≤5 points, and retries with <code>thinking=False, temp=0</code>.</p>
-          </article>
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Repeated Tool Guard + DetectLoops</h3>
-            <p><code>RepeatedToolGuard</code> intercepts consecutive identical tool calls, summarizes the last 2 thoughts + 2 calls, and forces a strategy pivot.</p>
-          </article>
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Indentation-Tolerant Edit Recovery</h3>
-            <p><code>EditFileRecovery</code> auto-applies unique stripped-line matches while preserving relative indentation, or returns closest snippets.</p>
-          </article>
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Immediate Syntax Check &amp; Symbol Map</h3>
-            <p><code>ImmediateSyntaxCheck</code> validates <code>.py</code>, <code>.json</code>, and <code>.toml</code> after writes. <code>RepoSymbolMap</code> injects a compact AST outline on turn 1.</p>
-          </article>
-          <article class="feature-card" data-category="guardrails">
-            <span class="card-tag">Guardrails</span>
-            <h3>Adaptive Temperature &amp; Repair</h3>
-            <p><code>AdaptiveToolTemperature</code> lowers temp on tool/retry steps, <code>RepairToolArguments</code> fixes broken JSON, and <code>ExhaustedRetryRecovery</code> surfaces clean errors.</p>
-          </article>
-          <article class="feature-card" data-category="ui">
-            <span class="card-tag">TUI &amp; CLI</span>
-            <h3>Full-Screen Pi-Inspired TUI</h3>
-            <p>Syntax-highlighted code blocks, aligned Markdown tables, right-edge scrollbar, queued-message banner with <code>Alt+Up</code> recall, and <code>.gitignore</code>-aware <code>@</code> files.</p>
-          </article>
-          <article class="feature-card" data-category="ui">
-            <span class="card-tag">TUI &amp; CLI</span>
-            <h3>Interactive Pickers &amp; Themes</h3>
-            <p>Arrow-key pickers for <code>/permissions</code>, <code>/sessions</code>, and <code>/theme</code> (<code>dark</code>, <code>light</code>, <code>high-contrast</code>), plus <code>Ctrl+G</code> external editor and <code>!cmd</code>.</p>
-          </article>
-          <article class="feature-card" data-category="ui">
-            <span class="card-tag">TUI &amp; CLI</span>
-            <h3>Smart /compact &amp; Context Bar</h3>
-            <p><code>/compact</code> clears older tool results even within a single turn without orphaning IDs; segmented <code>ctx</code> bar shifts color at 70% and 90%.</p>
-          </article>
-          <article class="feature-card" data-category="sandbox">
-            <span class="card-tag">Sandboxes</span>
-            <h3>Polyglot Sandboxes &amp; /exit --no-sync</h3>
-            <p>Supports <code>local</code>, <code>apple-container</code>, <code>docker</code>, <code>boxlite</code>, <code>smol</code>, or custom <code>module:Class</code> backends, plus <code>/exit --no-sync</code> / <code>/exit!</code>.</p>
-          </article>
-          <article class="feature-card" data-category="sandbox">
-            <span class="card-tag">Sandboxes</span>
-            <h3>Conflict-Safe Sync &amp; Git Guard</h3>
-            <p>Uses SHA-256 base hashes to avoid overwriting mid-session host edits and blocks <code>git commit</code>/<code>merge</code> inside ephemeral containers.</p>
-          </article>
-          <article class="feature-card" data-category="evals">
-            <span class="card-tag">Evals</span>
-            <h3>SWE-bench Lite &amp; Verified Runner</h3>
-            <p><code>evals.swebench</code> runs <code>small-coder</code> inside prebuilt SWE-bench Docker containers and scores patches with <code>swebench</code>, alongside <code>make eval</code>.</p>
-          </article>
-          <article class="feature-card" data-category="evals">
-            <span class="card-tag">Evals</span>
-            <h3>Live JSONL Trace &amp; --inspect Socket</h3>
-            <p>Writes live traces to <code>~/.config/small-coder/run/</code> and serves a read-only <code>0600</code> Unix socket queried via <code>small-coder --inspect</code>.</p>
-          </article>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Trigger</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>ThinkingBudgetDetector</code></td>
+                <td><code>max_thinking_tokens</code> (default 8000 in MLX config)</td>
+                <td>Interrupts runaway thinking, summarizes into ≤5 points, retries with <code>thinking=False, temp=0</code>.</td>
+              </tr>
+              <tr>
+                <td><code>RepeatedToolGuard</code></td>
+                <td><code>repeated_tool_threshold = 2</code></td>
+                <td>Intercepts consecutive identical calls, summarizes last 2 thoughts + 2 calls, blocks until strategy changes.</td>
+              </tr>
+              <tr>
+                <td><code>EditFileRecovery</code></td>
+                <td>Failed <code>edit_file</code> match</td>
+                <td>Auto-applies unique stripped-line matches preserving relative indentation, or returns closest lines.</td>
+              </tr>
+              <tr>
+                <td><code>ImmediateSyntaxCheck</code></td>
+                <td>After <code>edit_file</code> / <code>write_file</code></td>
+                <td>Validates <code>.py</code>, <code>.json</code>, and <code>.toml</code> immediately before the next turn.</td>
+              </tr>
+              <tr>
+                <td><code>RepoSymbolMap</code></td>
+                <td>Turn 1 when <code>repo_context=True</code></td>
+                <td>Injects a compact AST outline of classes, functions, and line ranges.</td>
+              </tr>
+              <tr>
+                <td><code>AdaptiveToolTemperature</code></td>
+                <td>Tool / retry steps</td>
+                <td>Drops sampling temperature (<code>0.6 → 0.2</code>) during tool calls and retries.</td>
+              </tr>
+              <tr>
+                <td><code>EnforceCoreTools</code></td>
+                <td>Always (unless <code>allow_extra_tools</code>)</td>
+                <td>Guarantees only the 4 core tools reach the model.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
-      <section class="section reveal" id="tutorials">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">Developer Tutorials</div>
-            <h2>From zero to custom plugins &amp; SWE-bench.</h2>
-          </div>
+      <section class="spec-section" id="tutorials">
+        <div class="spec-aside">
+          <div class="spec-num">02 / DEVELOPER TUTORIALS</div>
+          <h2>Build, extend, and embed.</h2>
+          <p>Step-by-step guides for local MLX/Ollama runs, custom plugins, and Python embedding.</p>
         </div>
-        <div class="stack-list">
-          <details class="accordion" open>
-            <summary>Tutorial 1 — Run Locally with MLX or Ollama (5 min)</summary>
+        <div class="accordion">
+          <details open>
+            <summary>Tutorial 1 — Run Locally with MLX or Ollama</summary>
             <div class="accordion-body">
               <pre><code>uv sync --dev
 uv run small-coder --config small-coder.mlx.toml
-# Or headless single-shot:
+# Single-shot headless run:
 uv run small-coder --no-permission "Fix failing tests and run pytest"</code></pre>
             </div>
           </details>
-          <details class="accordion">
-            <summary>Tutorial 2 — Write &amp; Register a Zero-Tool Capability Plugin</summary>
+          <details>
+            <summary>Tutorial 2 — Write a Zero-Tool Capability Plugin</summary>
             <div class="accordion-body">
               <pre><code>from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelRequest
 
 class ProjectChecklist(AbstractCapability[object]):
-    def __init__(self, note: str = "Run pytest before finishing.") -> None:
-        self.note = note
-
     async def before_model_request(self, ctx, request_context):
         request_context.messages.append(
-            ModelRequest.user_text_prompt(f"[Checklist] {self.note}")
+            ModelRequest.user_text_prompt("[Checklist] Run pytest before finishing.")
         )
         return request_context</code></pre>
             </div>
           </details>
-          <details class="accordion">
+          <details>
             <summary>Tutorial 3 — Embed small-coder in Python</summary>
             <div class="accordion-body">
               <pre><code>import asyncio
@@ -285,10 +201,7 @@ async def main() -> None:
     settings = load_settings(Path("small-coder.mlx.toml"))
     settings.permissions.no_permission = True
     agent = build_agent(settings)
-    result = await agent.run(
-        "Summarize TODOs in src/",
-        usage_limits=build_usage_limits(settings.harness),
-    )
+    result = await agent.run("Summarize TODOs", usage_limits=build_usage_limits(settings.harness))
     print(result.output)
 
 asyncio.run(main())</code></pre>
@@ -297,157 +210,143 @@ asyncio.run(main())</code></pre>
         </div>
       </section>
 
-      <section class="section reveal" id="api">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">Python API &amp; Architecture</div>
-            <h2>Clean split between <code>core/</code> and <code>ui/</code>.</h2>
-          </div>
+      <section class="spec-section" id="api">
+        <div class="spec-aside">
+          <div class="spec-num">03 / PYTHON API</div>
+          <h2>Core &amp; UI Architecture.</h2>
+          <p><code>core/</code> holds agent, settings, and guardrails; <code>ui/</code> owns the full-screen TUI.</p>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th scope="col">Export / Module</th>
-                <th scope="col">Signature / Symbols</th>
-                <th scope="col">Role</th>
+                <th scope="col">Symbol</th>
+                <th scope="col">Signature / Defaults</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><code>small_coder.load_settings</code></td>
                 <td><code>(config_file: Path | None = None, **overrides) -&gt; AppSettings</code></td>
-                <td>Loads TOML config, <code>SMALL_CODER_*</code> env vars, and overrides.</td>
               </tr>
               <tr>
                 <td><code>small_coder.build_agent</code></td>
                 <td><code>(settings: AppSettings | None = None, *, model=None, ...) -&gt; Agent</code></td>
-                <td>Builds the 4-tool <code>Agent</code> with the full guardrail stack.</td>
               </tr>
               <tr>
                 <td><code>small_coder.build_capabilities</code></td>
                 <td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability]</code></td>
-                <td>Assembles workspace, tools, permissions, guardrails, and plugins.</td>
               </tr>
               <tr>
-                <td><code>small_coder.core.small_model</code></td>
-                <td><code>ThinkingBudgetDetector</code>, <code>RepeatedToolGuard</code>, <code>EditFileRecovery</code>, <code>ImmediateSyntaxCheck</code>, <code>RepoSymbolMap</code></td>
-                <td>Zero-tool capabilities tuned for 20B–35B local models.</td>
+                <td><code>AgentSettings</code></td>
+                <td><code>context_window=32768</code>, <code>max_tokens=32768</code>, <code>max_thinking_tokens=1000</code></td>
               </tr>
               <tr>
-                <td><code>small_coder.core.settings</code></td>
-                <td><code>AgentSettings</code> (<code>max_tokens=32768</code>), <code>HarnessSettings</code>, <code>PermissionsSettings</code>, <code>SandboxSettings</code>, <code>PluginSettings</code></td>
-                <td>Validated <code>pydantic-settings</code> configuration hierarchy.</td>
+                <td><code>SandboxSettings</code></td>
+                <td><code>backend="local | apple-container | docker | boxlite | smol"</code></td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="section reveal" id="cli">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">CLI &amp; TUI Reference</div>
-            <h2>Every flag, shortcut, and slash command.</h2>
-          </div>
+      <section class="spec-section" id="cli">
+        <div class="spec-aside">
+          <div class="spec-num">04 / CLI &amp; TUI</div>
+          <h2>Flags, themes &amp; shortcuts.</h2>
+          <p>Full-screen <code>prompt-toolkit</code> TUI with syntax highlighting, tables, and pickers.</p>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th scope="col">Command / Flag</th>
-                <th scope="col">Behavior</th>
+                <th scope="col">Command / Key</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><code>--theme &lt;dark|light|high-contrast&gt;</code></td>
-                <td>Select TUI color theme preset on launch (or switch live via <code>/theme</code>).</td>
+                <td><code>--theme &lt;dark|light|high-contrast&gt;</code> · <code>/theme</code></td>
+                <td>Switch TUI palette on launch or live via picker.</td>
               </tr>
               <tr>
                 <td><code>/exit [--no-sync]</code> · <code>/exit!</code></td>
-                <td>Exit session; pass <code>--no-sync</code> or <code>/exit!</code> to skip sandbox sync-back.</td>
+                <td>Exit session without syncing sandbox changes back to host.</td>
               </tr>
               <tr>
                 <td><code>/find &lt;query&gt;</code> · <code>Ctrl+F</code> · <code>Alt+PgUp/PgDn</code></td>
-                <td>Search transcript lines or jump between user prompts.</td>
+                <td>Search transcript or jump between user prompts.</td>
               </tr>
               <tr>
                 <td><code>Ctrl+G</code> · <code>!cmd</code> · <code>!!cmd</code> · <code>Alt+Up</code></td>
-                <td>Edit prompt in <code>$VISUAL</code>/<code>$EDITOR</code>, run shell commands, or recall queued prompts.</td>
+                <td>External <code>$EDITOR</code>, inline shell commands, and queued prompt recall.</td>
               </tr>
               <tr>
-                <td><code>--inspect [all|state|transcript|history|trace]</code></td>
-                <td>Query a running TUI session or latest JSONL trace as JSON.</td>
+                <td><code>--inspect [state|transcript|history|trace]</code></td>
+                <td>Inspect a live session socket or latest JSONL trace as JSON.</td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="section reveal" id="evals">
-        <div class="section-head">
-          <div>
-            <div class="section-kicker">Benchmarks &amp; Verification</div>
-            <h2>SWE-bench Lite, SWE-bench Verified &amp; Local Evals.</h2>
-          </div>
+      <section class="spec-section" id="evals">
+        <div class="spec-aside">
+          <div class="spec-num">05 / BENCHMARKS</div>
+          <h2>SWE-bench Lite, Verified &amp; Local Evals.</h2>
+          <p>Runs inside prebuilt <code>/testbed</code> Docker containers with live tool logs.</p>
         </div>
-        <pre><code># SWE-bench Lite &amp; Verified (prebuilt Docker /testbed containers)
+        <div>
+          <pre><code># SWE-bench Lite &amp; Verified (5 tasks)
 uv run --with swebench --with datasets python -m evals.swebench \
   --dataset lite --config small-coder.mlx.toml --limit 5
 
 uv run --with swebench --with datasets python -m evals.swebench \
   --dataset verified --config small-coder.mlx.toml --limit 5
 
-# Lightweight local eval suite &amp; repo quality checks
-make eval
+# Repo checks (167 tests)
 uv run ruff format --check src tests evals &amp;&amp; uv run ruff check src tests evals &amp;&amp; uv run ty check src tests evals &amp;&amp; uv run pytest -v</code></pre>
+        </div>
       </section>
     </main>
 
-    <footer class="site-footer">
-      <span>small-coder · Built with pydantic-ai &amp; pydantic-ai-harness</span>
-      <span>Three.js WebGL · Warm Obsidian Design System</span>
+    <footer class="footer">
+      <span>small-coder · pydantic-ai + pydantic-ai-harness</span>
+      <span>167 tests passing · Strict 4-tool invariant</span>
     </footer>
 
     <dialog id="shortcuts-dialog" closedby="any">
       <div class="dialog-head">
         <h3>TUI Keyboard Shortcuts</h3>
-        <button class="btn btn-ghost" id="close-shortcuts" type="button">Close</button>
+        <button class="btn" id="close-shortcuts" type="button">Close</button>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Shortcut</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td><code>Enter</code> / <code>Ctrl+J</code></td><td>Send prompt / insert newline</td></tr>
-            <tr><td><code>Ctrl+G</code></td><td>Open prompt in <code>$VISUAL</code> / <code>$EDITOR</code></td></tr>
-            <tr><td><code>Ctrl+F</code> / <code>Alt+PgUp</code></td><td>Search transcript / jump to previous prompt</td></tr>
-            <tr><td><code>Alt+Up</code></td><td>Recall last queued prompt into editor</td></tr>
-            <tr><td><code>Ctrl+O</code> / <code>Ctrl+T</code> / <code>Ctrl+P</code></td><td>Toggle tool outputs, thinking, or safeguards panel</td></tr>
-            <tr><td><code>Esc</code></td><td>Cancel active turn and restore queued input</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <table>
+        <thead>
+          <tr><th scope="col">Shortcut</th><th scope="col">Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Enter</code> / <code>Ctrl+J</code></td><td>Send prompt / newline</td></tr>
+          <tr><td><code>Ctrl+G</code></td><td>Open prompt in <code>$VISUAL</code> / <code>$EDITOR</code></td></tr>
+          <tr><td><code>Ctrl+F</code> / <code>Alt+PgUp</code></td><td>Find in transcript / jump to prompt</td></tr>
+          <tr><td><code>Alt+Up</code></td><td>Recall queued prompt into editor</td></tr>
+          <tr><td><code>Ctrl+O</code> / <code>Ctrl+T</code> / <code>Ctrl+P</code></td><td>Toggle tool outputs, thinking, safeguards</td></tr>
+          <tr><td><code>Esc</code></td><td>Cancel turn &amp; restore queued input</td></tr>
+        </tbody>
+      </table>
     </dialog>
 
     <dialog id="builder-dialog" closedby="any">
       <div class="dialog-head">
         <h3>CLI Command Builder</h3>
-        <button class="btn btn-ghost" id="close-builder" type="button">Close</button>
+        <button class="btn" id="close-builder" type="button">Close</button>
       </div>
-      <form class="builder-grid" id="cmd-builder">
+      <form class="builder-form" id="cmd-builder">
         <div class="builder-row">
           <label for="b-model">Model</label>
           <select id="b-model">
             <option value="">Default (ollama:qwen4)</option>
             <option value="mlx-community/Qwen4-35B-A3B-4bit">MLX Qwen4-35B-A3B-4bit</option>
             <option value="ollama:qwen4">ollama:qwen4</option>
-            <option value="openrouter:qwen/qwen3-coder">openrouter:qwen/qwen3-coder</option>
           </select>
         </div>
         <div class="builder-row">
@@ -468,7 +367,7 @@ uv run ruff format --check src tests evals &amp;&amp; uv run ruff check src test
             <option value="read-only">read-only</option>
             <option value="auto">auto</option>
             <option value="full">full</option>
-            <option value="yolo">--no-permission (yolo)</option>
+            <option value="yolo">--no-permission</option>
           </select>
         </div>
         <div class="builder-row">
@@ -479,17 +378,9 @@ uv run ruff format --check src tests evals &amp;&amp; uv run ruff check src test
             <option value="high-contrast">high-contrast</option>
           </select>
         </div>
-        <div class="builder-row">
-          <span>Flags</span>
-          <div class="builder-flags">
-            <label><input type="checkbox" id="b-nothink" /> <code>--no-thinking</code></label>
-            <label><input type="checkbox" id="b-resume" /> <code>--resume</code></label>
-            <label><input type="checkbox" id="b-debug" /> <code>--debug</code></label>
-          </div>
-        </div>
         <pre><code id="b-output">uv run small-coder</code></pre>
         <div>
-          <button class="btn btn-primary" id="b-copy" type="button">Copy Command</button>
+          <button class="btn btn-accent" id="b-copy" type="button">Copy Command</button>
         </div>
       </form>
     </dialog>
