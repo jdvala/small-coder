@@ -347,6 +347,22 @@ def test_at_file_completion_finds_fuzzy_matches_and_skips_ignored(tmp_path: Path
 
     assert list(completer.get_completions(Document("no reference"), CompleteEvent())) == []
 
+    # Newly created files appear after cache invalidation or TTL expiration.
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "generated.md").write_text("# Doc\n", encoding="utf-8")
+    assert "docs/generated.md" not in [
+        c.text for c in completer.get_completions(Document("@generated"), CompleteEvent())
+    ]
+    completer.invalidate()
+    assert "docs/generated.md" in [
+        c.text for c in completer.get_completions(Document("@generated"), CompleteEvent())
+    ]
+    ttl_completer = FileReferenceCompleter(tmp_path, cache_ttl_s=0.0)
+    (tmp_path / "docs" / "second.md").write_text("# Doc 2\n", encoding="utf-8")
+    assert "docs/second.md" in [
+        c.text for c in ttl_completer.get_completions(Document("@second"), CompleteEvent())
+    ]
+
     prompt_completer = PromptCompleter(tmp_path)
     slash = list(prompt_completer.get_completions(Document("/set"), CompleteEvent()))
     assert [c.text for c in slash] == ["/settings"]
