@@ -112,8 +112,73 @@ body {
   font-weight: 500;
 }
 
-.topnav a:hover {
+.topnav a:hover,
+.topnav a.is-active {
   color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--orange);
+  text-underline-offset: 6px;
+}
+
+.page-hero {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 2.75rem 1.5rem 2.25rem;
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.page-hero h1 {
+  margin: 0.4rem 0 0.75rem;
+  font-size: clamp(2rem, 4vw, 3rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.page-hero p {
+  margin: 0;
+  color: var(--ink-muted);
+  max-width: 680px;
+}
+
+.doc-grid {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem 3.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.25rem;
+}
+
+.doc-card {
+  display: block;
+  padding: 1.4rem;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.doc-card:hover {
+  background: var(--paper-alt);
+  transform: translateY(-2px);
+}
+
+.doc-card h3 {
+  margin: 0.35rem 0 0.45rem;
+  font-size: 1.2rem;
+}
+
+.doc-card p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 760px) {
+  .doc-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .top-actions {

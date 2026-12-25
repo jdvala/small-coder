@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Guardrails API — small-coder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="scroll-progress" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="wordmark" href="index.html"><span class="wordmark-box">❯</span><span>small-coder</span></a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a href="tutorials.html">Tutorials</a>
+          <a href="api.html">Core API</a>
+          <a class="is-active" href="guardrails.html">Guardrails API</a>
+          <a href="ui-cli.html">TUI, CLI &amp; Evals</a>
+        </nav>
+        <div class="top-actions">
+          <a class="btn" href="ui-cli.html">TUI, CLI &amp; Evals →</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-hero">
+        <div class="spec-num">SMALL_CODER.CORE.SMALL_MODEL</div>
+        <h1>Small-Model Guardrails &amp; Capability Pipeline.</h1>
+        <p>Complete reference for every zero-tool guardrail class, state tracker, and factory function in <code>src/small_coder/core/small_model.py</code> and <code>build_capabilities()</code>.</p>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">01 / THINKING BUDGET</div>
+          <h2>Thinking &amp; Loop Guards</h2>
+          <p>Prevent 20B–35B models from burning tokens in endless <code>&lt;think&gt;</code> blocks or repeating identical tool calls.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature / Fields</th><th scope="col">Behavior</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>ThinkingBudgetState</code></td>
+                <td><code>interrupted: bool</code>, <code>edited_files: list[str]</code>, <code>last_thinking: str</code>, <code>unclosed_tokens: int</code></td>
+                <td>Shared per-run state tracking thinking budget exhaustion and files edited so far.</td>
+              </tr>
+              <tr>
+                <td><code>ThinkingActionTracker</code></td>
+                <td><code>class ThinkingActionTracker(AbstractCapability[AgentDepsT])</code></td>
+                <td>Records edited/written file paths into <code>ThinkingBudgetState</code> and forces <code>thinking=False, temperature=0</code> on recovery steps.</td>
+              </tr>
+              <tr>
+                <td><code>ThinkingBudgetDetector</code></td>
+                <td><code>class ThinkingBudgetDetector(RepetitionDetector[AgentDepsT])</code></td>
+                <td>Monitors thinking token count against <code>max_thinking_tokens</code>; interrupts, summarizes into ≤5 bullets, and injects a recovery prompt.</td>
+              </tr>
+              <tr>
+                <td><code>RepeatedToolGuard</code></td>
+                <td><code>RepeatedToolGuard(threshold=2, budget_state=..., on_status=..., on_guard=...)</code></td>
+                <td>Detects consecutive identical <code>(tool_name, target)</code> calls, summarizes the last 2 thoughts + 2 tool calls, and blocks repetition until the model pivots.</td>
+              </tr>
+              <tr>
+                <td><code>build_adaptive_reasoning</code></td>
+                <td><code>(settings: AgentSettings, *, budget_state=None) -&gt; AbstractCapability</code></td>
+                <td>Configures <code>AdaptiveReasoning</code> with <code>deliberate_thinking</code> and <code>routine_thinking</code> levels.</td>
+              </tr>
+              <tr>
+                <td><code>build_loop_detector</code></td>
+                <td><code>(max_thinking_tokens: int, *, budget_state=None, on_status=None, on_guard=None)</code></td>
+                <td>Builds <code>ThinkingBudgetDetector</code> + <code>DetectLoops</code> handler for thinking/text repetition.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">02 / EDIT &amp; SYNTAX</div>
+          <h2>Edit Recovery, Syntax &amp; Repo Map</h2>
+          <p>Eliminate common indentation mismatches, syntax typos, and blind file searches.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature / Fields</th><th scope="col">Behavior</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>EditFileRecovery</code></td>
+                <td><code>class EditFileRecovery(AbstractCapability[AgentDepsT])</code></td>
+                <td>On failed <code>edit_file</code>, tries unique stripped-line normalized-indentation replacement; otherwise returns closest matching snippet.</td>
+              </tr>
+              <tr>
+                <td><code>ImmediateSyntaxCheck</code></td>
+                <td><code>class ImmediateSyntaxCheck(AbstractCapability[AgentDepsT])</code></td>
+                <td>Runs <code>ast.parse</code> (<code>.py</code>), <code>json.loads</code> (<code>.json</code>), and <code>tomllib.loads</code> (<code>.toml</code>) immediately after edits/writes.</td>
+              </tr>
+              <tr>
+                <td><code>build_repo_symbol_map</code></td>
+                <td><code>(root: Path, *, max_lines: int = 80, max_chars: int = 3_000) -&gt; str</code></td>
+                <td>Builds a compact AST outline of Python classes, functions, and line ranges while skipping ignored dirs.</td>
+              </tr>
+              <tr>
+                <td><code>RepoSymbolMap</code></td>
+                <td><code>RepoSymbolMap(root: Path)</code></td>
+                <td>Injects <code>build_repo_symbol_map</code> into turn 1 when <code>harness.repo_context=True</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">03 / SAMPLING &amp; RETRIES</div>
+          <h2>Temperature, Output Bounds &amp; Retries</h2>
+          <p>Keep tool calls deterministic and prevent runaway outputs from blowing context.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature / Fields</th><th scope="col">Behavior</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>AdaptiveToolTemperature</code></td>
+                <td><code>AdaptiveToolTemperature(tool_temperature, default_temperature, budget_state)</code></td>
+                <td>Lowers temperature during tool-result and retry steps (default <code>0.6 → 0.2</code>, or <code>0.0</code> after thinking interruption).</td>
+              </tr>
+              <tr>
+                <td><code>BoundToolOutputs</code> / <code>build_tool_output_limits</code></td>
+                <td><code>build_tool_output_limits(max_chars: int) -&gt; BoundToolOutputs[Any]</code></td>
+                <td>Caps large tool outputs at <code>max_command_output_chars</code> (default <code>16_000</code>).</td>
+              </tr>
+              <tr>
+                <td><code>ExhaustedRetryRecovery</code></td>
+                <td><code>ExhaustedRetryRecovery(on_guard=None)</code></td>
+                <td>Catches exhausted tool-retry exceptions and surfaces readable error feedback instead of aborting the run.</td>
+              </tr>
+              <tr>
+                <td><code>SetToolStrict</code></td>
+                <td><code>SetToolStrict(strict: bool)</code></td>
+                <td>Applies <code>strict</code> flag on tool definitions for OpenAI-compatible servers.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">04 / PIPELINE ORDER</div>
+          <h2>Ordered Capability Stack</h2>
+          <p>Exact assembly order in <code>build_capabilities()</code>.</p>
+        </div>
+        <div>
+          <ol>
+            <li><strong>Workspace &amp; Sync</strong>: <code>resolve_workspace</code> → <code>SyncProjectCapability</code> (when unmounted sandbox)</li>
+            <li><strong>Core 4 Tools &amp; Git Safety</strong>: <code>FileSystem</code> (3) → <code>Shell</code> (1) → <code>BlockGitCommitAndMerge</code></li>
+            <li><strong>Approvals</strong> (unless <code>--no-permission</code>): <code>Permissions</code> → <code>RequireToolApproval</code> → <code>HandleDeferredToolCalls</code></li>
+            <li><strong>Context &amp; Reasoning</strong>: <code>RepoContext</code> → <code>RepoSymbolMap</code> → <code>ThinkingActionTracker</code> → <code>build_adaptive_reasoning</code> → <code>AdaptiveToolTemperature</code></li>
+            <li><strong>Guards &amp; Recovery</strong>: <code>build_loop_detector</code> → <code>RepeatedToolGuard</code> → <code>RepairToolArguments</code> → <code>ReportToolErrors</code> → <code>EditFileRecovery</code> → <code>ImmediateSyntaxCheck</code> → <code>ExhaustedRetryRecovery</code></li>
+            <li><strong>Budgets &amp; Compaction</strong>: <code>BoundToolOutputs</code> → <code>DeduplicateFileReads</code> / <code>ClearToolResults</code> / compaction → <code>ReportStaleFiles</code> → <code>RequireVerification</code> → <code>PrefixPreservingReportBudget</code> → <code>WrapUpAtLimits</code> → <code>GoalReanchor</code> → <code>RetryOnModelErrors</code> → <code>Caching</code></li>
+            <li><strong>Plugins &amp; Invariant</strong>: user <code>plugins.capabilities</code> → <code>SetToolStrict</code> → <code>EnforceCoreTools</code></li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>small-coder · Guardrails API</span>
+      <span><a href="ui-cli.html">Next: TUI, CLI &amp; Evals →</a></span>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

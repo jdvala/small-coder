@@ -21,17 +21,16 @@
 
     <header class="topbar">
       <div class="topbar-inner">
-        <a class="wordmark" href="#top">
+        <a class="wordmark" href="index.html">
           <span class="wordmark-box">❯</span>
           <span>small-coder</span>
         </a>
         <nav class="topnav" aria-label="Primary">
-          <a href="#tools">4 Tools</a>
-          <a href="#guardrails">Guardrails</a>
-          <a href="#tutorials">Tutorials</a>
-          <a href="#api">API</a>
-          <a href="#cli">CLI</a>
-          <a href="#evals">SWE-bench</a>
+          <a class="is-active" href="index.html">Overview</a>
+          <a href="tutorials.html">Tutorials</a>
+          <a href="api.html">Core API</a>
+          <a href="guardrails.html">Guardrails API</a>
+          <a href="ui-cli.html">TUI, CLI &amp; Evals</a>
         </nav>
         <div class="top-actions">
           <button class="btn" id="open-shortcuts" type="button">Shortcuts</button>
@@ -61,9 +60,10 @@
             </button>
           </div>
           <div class="hero-buttons">
-            <a class="btn btn-accent" href="#tutorials">Tutorials</a>
-            <a class="btn" href="#api">Python API</a>
-            <a class="btn" href="#evals">SWE-bench</a>
+            <a class="btn btn-accent" href="tutorials.html">Tutorials</a>
+            <a class="btn" href="api.html">Core API</a>
+            <a class="btn" href="guardrails.html">Guardrails</a>
+            <a class="btn" href="ui-cli.html">TUI &amp; CLI</a>
           </div>
         </div>
 
@@ -101,218 +101,33 @@
         </div>
       </section>
 
-      <section class="spec-section" id="guardrails">
-        <div class="spec-aside">
-          <div class="spec-num">01 / ZERO-TOOL GUARDRAILS</div>
-          <h2>Everything that keeps 35B models unstuck.</h2>
-          <p>
-            Every safeguard runs in <code>AbstractCapability</code> hooks—never adding extra tools to
-            the model's schema.
-          </p>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Capability</th>
-                <th scope="col">Trigger</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>ThinkingBudgetDetector</code></td>
-                <td><code>max_thinking_tokens</code> (default 8000 in MLX config)</td>
-                <td>Interrupts runaway thinking, summarizes into ≤5 points, retries with <code>thinking=False, temp=0</code>.</td>
-              </tr>
-              <tr>
-                <td><code>RepeatedToolGuard</code></td>
-                <td><code>repeated_tool_threshold = 2</code></td>
-                <td>Intercepts consecutive identical calls, summarizes last 2 thoughts + 2 calls, blocks until strategy changes.</td>
-              </tr>
-              <tr>
-                <td><code>EditFileRecovery</code></td>
-                <td>Failed <code>edit_file</code> match</td>
-                <td>Auto-applies unique stripped-line matches preserving relative indentation, or returns closest lines.</td>
-              </tr>
-              <tr>
-                <td><code>ImmediateSyntaxCheck</code></td>
-                <td>After <code>edit_file</code> / <code>write_file</code></td>
-                <td>Validates <code>.py</code>, <code>.json</code>, and <code>.toml</code> immediately before the next turn.</td>
-              </tr>
-              <tr>
-                <td><code>RepoSymbolMap</code></td>
-                <td>Turn 1 when <code>repo_context=True</code></td>
-                <td>Injects a compact AST outline of classes, functions, and line ranges.</td>
-              </tr>
-              <tr>
-                <td><code>AdaptiveToolTemperature</code></td>
-                <td>Tool / retry steps</td>
-                <td>Drops sampling temperature (<code>0.6 → 0.2</code>) during tool calls and retries.</td>
-              </tr>
-              <tr>
-                <td><code>EnforceCoreTools</code></td>
-                <td>Always (unless <code>allow_extra_tools</code>)</td>
-                <td>Guarantees only the 4 core tools reach the model.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="spec-section" id="tutorials">
-        <div class="spec-aside">
-          <div class="spec-num">02 / DEVELOPER TUTORIALS</div>
-          <h2>Build, extend, and embed.</h2>
-          <p>Step-by-step guides for local MLX/Ollama runs, custom plugins, and Python embedding.</p>
-        </div>
-        <div class="accordion">
-          <details open>
-            <summary>Tutorial 1 — Run Locally with MLX or Ollama</summary>
-            <div class="accordion-body">
-              <pre><code>uv sync --dev
-uv run small-coder --config small-coder.mlx.toml
-# Single-shot headless run:
-uv run small-coder --no-permission "Fix failing tests and run pytest"</code></pre>
-            </div>
-          </details>
-          <details>
-            <summary>Tutorial 2 — Write a Zero-Tool Capability Plugin</summary>
-            <div class="accordion-body">
-              <pre><code>from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelRequest
-
-class ProjectChecklist(AbstractCapability[object]):
-    async def before_model_request(self, ctx, request_context):
-        request_context.messages.append(
-            ModelRequest.user_text_prompt("[Checklist] Run pytest before finishing.")
-        )
-        return request_context</code></pre>
-            </div>
-          </details>
-          <details>
-            <summary>Tutorial 3 — Embed small-coder in Python</summary>
-            <div class="accordion-body">
-              <pre><code>import asyncio
-from pathlib import Path
-from small_coder import build_agent, build_usage_limits, load_settings
-
-async def main() -> None:
-    settings = load_settings(Path("small-coder.mlx.toml"))
-    settings.permissions.no_permission = True
-    agent = build_agent(settings)
-    result = await agent.run("Summarize TODOs", usage_limits=build_usage_limits(settings.harness))
-    print(result.output)
-
-asyncio.run(main())</code></pre>
-            </div>
-          </details>
-        </div>
-      </section>
-
-      <section class="spec-section" id="api">
-        <div class="spec-aside">
-          <div class="spec-num">03 / PYTHON API</div>
-          <h2>Core &amp; UI Architecture.</h2>
-          <p><code>core/</code> holds agent, settings, and guardrails; <code>ui/</code> owns the full-screen TUI.</p>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Symbol</th>
-                <th scope="col">Signature / Defaults</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>small_coder.load_settings</code></td>
-                <td><code>(config_file: Path | None = None, **overrides) -&gt; AppSettings</code></td>
-              </tr>
-              <tr>
-                <td><code>small_coder.build_agent</code></td>
-                <td><code>(settings: AppSettings | None = None, *, model=None, ...) -&gt; Agent</code></td>
-              </tr>
-              <tr>
-                <td><code>small_coder.build_capabilities</code></td>
-                <td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability]</code></td>
-              </tr>
-              <tr>
-                <td><code>AgentSettings</code></td>
-                <td><code>context_window=32768</code>, <code>max_tokens=32768</code>, <code>max_thinking_tokens=1000</code></td>
-              </tr>
-              <tr>
-                <td><code>SandboxSettings</code></td>
-                <td><code>backend="local | apple-container | docker | boxlite | smol"</code></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="spec-section" id="cli">
-        <div class="spec-aside">
-          <div class="spec-num">04 / CLI &amp; TUI</div>
-          <h2>Flags, themes &amp; shortcuts.</h2>
-          <p>Full-screen <code>prompt-toolkit</code> TUI with syntax highlighting, tables, and pickers.</p>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Command / Key</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>--theme &lt;dark|light|high-contrast&gt;</code> · <code>/theme</code></td>
-                <td>Switch TUI palette on launch or live via picker.</td>
-              </tr>
-              <tr>
-                <td><code>/exit [--no-sync]</code> · <code>/exit!</code></td>
-                <td>Exit session without syncing sandbox changes back to host.</td>
-              </tr>
-              <tr>
-                <td><code>/find &lt;query&gt;</code> · <code>Ctrl+F</code> · <code>Alt+PgUp/PgDn</code></td>
-                <td>Search transcript or jump between user prompts.</td>
-              </tr>
-              <tr>
-                <td><code>Ctrl+G</code> · <code>!cmd</code> · <code>!!cmd</code> · <code>Alt+Up</code></td>
-                <td>External <code>$EDITOR</code>, inline shell commands, and queued prompt recall.</td>
-              </tr>
-              <tr>
-                <td><code>--inspect [state|transcript|history|trace]</code></td>
-                <td>Inspect a live session socket or latest JSONL trace as JSON.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="spec-section" id="evals">
-        <div class="spec-aside">
-          <div class="spec-num">05 / BENCHMARKS</div>
-          <h2>SWE-bench Lite, Verified &amp; Local Evals.</h2>
-          <p>Runs inside prebuilt <code>/testbed</code> Docker containers with live tool logs.</p>
-        </div>
-        <div>
-          <pre><code># SWE-bench Lite &amp; Verified (5 tasks)
-uv run --with swebench --with datasets python -m evals.swebench \
-  --dataset lite --config small-coder.mlx.toml --limit 5
-
-uv run --with swebench --with datasets python -m evals.swebench \
-  --dataset verified --config small-coder.mlx.toml --limit 5
-
-# Repo checks (167 tests)
-uv run ruff format --check src tests evals &amp;&amp; uv run ruff check src tests evals &amp;&amp; uv run ty check src tests evals &amp;&amp; uv run pytest -v</code></pre>
-        </div>
+      <section class="doc-grid" aria-label="Documentation sections">
+        <a class="doc-card" href="tutorials.html">
+          <span class="spec-num">01 / GUIDE</span>
+          <h3>Developer Tutorials &amp; Extending</h3>
+          <p>Run locally with MLX/Ollama, write zero-tool capability plugins, add custom sandboxes, embed in Python, and run SWE-bench.</p>
+        </a>
+        <a class="doc-card" href="api.html">
+          <span class="spec-num">02 / REFERENCE</span>
+          <h3>Core &amp; Agent Python API</h3>
+          <p>Every class and function across <code>agent.py</code>, <code>settings.py</code>, <code>model.py</code>, <code>permissions.py</code>, <code>plugins.py</code>, <code>sessions.py</code>, and <code>diagnostics.py</code>.</p>
+        </a>
+        <a class="doc-card" href="guardrails.html">
+          <span class="spec-num">03 / CAPABILITIES</span>
+          <h3>Small-Model Guardrails API</h3>
+          <p>Deep reference for <code>ThinkingBudgetDetector</code>, <code>RepeatedToolGuard</code>, <code>EditFileRecovery</code>, <code>ImmediateSyntaxCheck</code>, and <code>RepoSymbolMap</code>.</p>
+        </a>
+        <a class="doc-card" href="ui-cli.html">
+          <span class="spec-num">04 / INTERFACE &amp; EVALS</span>
+          <h3>TUI, Themes, CLI &amp; SWE-bench</h3>
+          <p><code>FullScreenTUI</code>, <code>TuiPalette</code> themes, <code>TranscriptState</code>, CLI flags, slash commands, and <code>evals.swebench</code>.</p>
+        </a>
       </section>
     </main>
 
     <footer class="footer">
       <span>small-coder · pydantic-ai + pydantic-ai-harness</span>
-      <span>167 tests passing · Strict 4-tool invariant</span>
+      <span>168 tests passing · Strict 4-tool invariant</span>
     </footer>
 
     <dialog id="shortcuts-dialog" closedby="any">

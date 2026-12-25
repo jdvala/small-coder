@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core &amp; Agent API — small-coder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="scroll-progress" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="wordmark" href="index.html"><span class="wordmark-box">❯</span><span>small-coder</span></a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a href="tutorials.html">Tutorials</a>
+          <a class="is-active" href="api.html">Core API</a>
+          <a href="guardrails.html">Guardrails API</a>
+          <a href="ui-cli.html">TUI, CLI &amp; Evals</a>
+        </nav>
+        <div class="top-actions">
+          <a class="btn" href="guardrails.html">Guardrails API →</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-hero">
+        <div class="spec-num">CORE PYTHON API REFERENCE</div>
+        <h1>Every module, class, and function in <code>small_coder.core</code>.</h1>
+        <p>Complete reference for agent assembly, configuration models, model builders, permissions, plugin/sandbox lifecycle, session persistence, and diagnostics.</p>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">01 / AGENT ASSEMBLY</div>
+          <h2><code>small_coder.core.agent</code></h2>
+          <p>Top-level exports are also re-exported from <code>small_coder</code>.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature &amp; Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>CORE_TOOL_NAMES</code></td><td><code>("read_file", "write_file", "edit_file", "run_command")</code></td></tr>
+              <tr><td><code>build_agent</code></td><td><code>(settings: AppSettings | None = None, *, model=None, approver=None, remembered=None, permission_state=None, on_workspace_ref=None, on_sandbox_status=None, on_status=None, on_guard=None, synced_refs=None) -&gt; Agent[Any, str]</code> — builds the configured Pydantic AI agent.</td></tr>
+              <tr><td><code>build_capabilities</code></td><td><code>(settings: AppSettings, ...) -&gt; list[AbstractCapability[Any]]</code> — builds the ordered capability stack.</td></tr>
+              <tr><td><code>build_usage_limits</code></td><td><code>(settings: HarnessSettings) -&gt; UsageLimits</code> — creates <code>request_limit</code> and <code>tool_calls_limit</code> bounds.</td></tr>
+              <tr><td><code>compact_history</code></td><td><code>(messages: Sequence[ModelMessage], settings: AppSettings) -&gt; tuple[list[ModelMessage], int]</code> — clears older tool results without orphaning tool-call IDs.</td></tr>
+              <tr><td><code>default_agent_retries</code></td><td><code>(settings: AppSettings) -&gt; int</code> — returns retry budget for the agent.</td></tr>
+              <tr><td><code>EnforceCoreTools</code></td><td><code>class EnforceCoreTools(AbstractCapability[Any])</code> — rejects tools outside <code>CORE_TOOL_NAMES</code>.</td></tr>
+              <tr><td><code>BlockGitCommitAndMerge</code></td><td><code>class BlockGitCommitAndMerge(AbstractCapability[Any])</code> — blocks <code>git commit</code> and <code>git merge</code> in <code>run_command</code>.</td></tr>
+              <tr><td><code>find_blocked_git_subcommand</code></td><td><code>(command: str) -&gt; str | None</code> — detects blocked git subcommands in shell strings.</td></tr>
+              <tr><td><code>PrefixPreservingReportBudget</code> / <code>PeriodicSystemReminders</code></td><td>Prompt-cache-friendly wrappers around <code>ReportRemainingBudget</code> and <code>SystemReminders</code>.</td></tr>
+              <tr><td><code>TrackWorkspaceRef</code></td><td>Captures active <code>WorkspaceRef</code> instances for sandbox sync/cleanup.</td></tr>
+              <tr><td><code>build_workspace_ref_syncer</code> / <code>build_workspace_ref_destroyer</code></td><td>Return async helpers to sync changed files back from or destroy an active sandbox ref.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">02 / SETTINGS</div>
+          <h2><code>small_coder.core.settings</code> &amp; <code>model.py</code></h2>
+          <p>Precedence: <code>~/.config/small-coder/config.toml</code> → <code>./small-coder.toml</code> → <code>.env</code> → <code>SMALL_CODER_*</code> env vars → CLI flags.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Fields / Signature</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>AgentSettings</code></td><td><code>model="ollama:qwen4"</code>, <code>base_url=None</code>, <code>api_key=None</code>, <code>context_window=32768</code>, <code>temperature=0.6</code>, <code>tool_temperature=0.2</code>, <code>max_tokens=32768</code>, <code>thinking="low"</code>, <code>adaptive_reasoning=True</code>, <code>deliberate_thinking="low"</code>, <code>routine_thinking=False</code>, <code>max_thinking_tokens=1000</code>, <code>supports_thinking=None</code>, <code>tool_strict=False</code>.</td></tr>
+              <tr><td><code>HarnessSettings</code></td><td><code>request_limit=40</code>, <code>tool_calls_limit=80</code>, <code>max_read_lines=250</code>, <code>max_read_chars=12000</code>, <code>max_command_output_chars=16000</code>, <code>command_timeout=30.0</code>, <code>persist_cwd=True</code>, <code>compact_at_fraction=0.70</code>, <code>compact_target_fraction=0.50</code>, <code>compaction_strategy="clear"</code>, <code>keep_pairs=6</code>, <code>keep_messages=16</code>, <code>deduplicate_file_reads=True</code>, <code>clamp_oversized_messages=True</code>, <code>detect_loops=True</code>, <code>repeated_tool_threshold=2</code>, <code>repair_tool_arguments=True</code>, <code>report_tool_errors=True</code>, <code>report_stale_files=True</code>, <code>report_remaining_budget=True</code>, <code>wrap_up_at_limits=True</code>, <code>require_verification=True</code>, <code>goal_reanchor=True</code>, <code>tool_budget_total=None</code>, <code>repo_context=True</code>, <code>retry_on_model_errors=True</code>, <code>caching=True</code>.</td></tr>
+              <tr><td><code>PermissionsSettings</code></td><td><code>mode="read-only"</code>, <code>ask_every_tool=True</code>, <code>no_permission=False</code>, <code>allow=[]</code>, <code>ask=[]</code>, <code>deny=[]</code>, <code>protected_paths=[".git/hooks", ".env", ".env.*", "*.pem", "*.key"]</code>, <code>protected_commands=[]</code>.</td></tr>
+              <tr><td><code>SandboxSettings</code></td><td><code>backend="local"</code>, <code>working_dir=Path.cwd()</code>, <code>container_working_dir="/workspace"</code>, <code>image="small-coder-sandbox:latest"</code>, <code>allow_internet_access=False</code>, <code>allowed_hosts=[]</code>, <code>mount_project=True</code>, <code>keep_sandbox=False</code>, <code>warm_sandbox=False</code>, <code>show_synced_files=True</code>, <code>cpus=2</code>, <code>memory="1G"</code>, <code>container_user="1001"</code>, <code>read_only=False</code>, <code>authority="operator"</code>, <code>extra={}</code>.</td></tr>
+              <tr><td><code>PluginSettings</code></td><td><code>capabilities=[]</code>, <code>entry_point_group="small_coder.core.plugins"</code>, <code>allow_extra_tools=False</code>.</td></tr>
+              <tr><td><code>AppSettings</code> / <code>load_settings</code></td><td><code>load_settings(config_file: Path | None = None, **overrides) -&gt; AppSettings</code>; <code>default_toml_files() -&gt; list[Path]</code>; <code>permission_mode_label(settings) -&gt; str</code>.</td></tr>
+              <tr><td><code>build_model</code> / <code>build_model_settings</code></td><td><code>build_model(settings: AgentSettings) -&gt; Model | str</code> (routes <code>ollama:*</code> and OpenAI-compatible <code>base_url</code>); <code>build_model_settings(settings: AgentSettings) -&gt; ModelSettings</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">03 / PERMISSIONS</div>
+          <h2><code>small_coder.core.permissions</code></h2>
+          <p>Rule evaluation, chunked diff previews, protected-path guards, and deferred tool approvals.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature &amp; Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>ApprovalOutcome</code> / <code>ApprovalPromptInfo</code></td><td>Approval decision (<code>approved</code>, <code>scope</code>, <code>reason</code>) and prompt payload with diff/summary/<code>person_only</code>.</td></tr>
+              <tr><td><code>PermissionSessionState</code> / <code>ToolApprovalMetadata</code></td><td>In-memory session grants (<code>remembered_targets</code>, <code>allowed_tools</code>, <code>allowed_exact_calls</code>).</td></tr>
+              <tr><td><code>build_permissions</code></td><td><code>(settings: PermissionsSettings) -&gt; Permissions[Any]</code> — compiles allow/ask/deny rules.</td></tr>
+              <tr><td><code>RequireToolApproval</code></td><td><code>class RequireToolApproval(AbstractCapability[Any])</code> — gates tool calls with <code>PERSON ONLY</code> protection.</td></tr>
+              <tr><td><code>build_chunked_diff</code> / <code>build_approval_preview</code></td><td>Builds bounded unified diff previews for <code>edit_file</code> and <code>write_file</code>.</td></tr>
+              <tr><td><code>make_deferred_approval_handler</code> / <code>make_terminal_approver</code></td><td>Connects deferred tool approvals to interactive TUI or terminal <code>[y/s/t/n/d]</code> prompts.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">04 / PLUGINS &amp; SANDBOX</div>
+          <h2><code>small_coder.core.plugins</code></h2>
+          <p>Dynamic plugin loading, workspace resolution, and SHA-256 conflict-safe sync.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature &amp; Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>PluginError</code> / <code>load_symbol</code> / <code>load_entry_points</code></td><td><code>load_symbol("mod:Class")</code> and entry-point discovery for <code>small_coder.core.plugins</code>.</td></tr>
+              <tr><td><code>resolve_capability</code> / <code>resolve_workspace</code></td><td>Instantiates capability specs (str or dict with kwargs) and sandbox backends.</td></tr>
+              <tr><td><code>ReadOnlyWorkspaceCapability</code> / <code>SyncProjectCapability</code> / <code>CustomWorkspaceCapability</code></td><td>Wrappers for read-only enforcement, one-time tar sync into sandboxes, and custom <code>WorkspaceBackend</code> classes.</td></tr>
+              <tr><td><code>sync_workspace_files</code> / <code>sync_back_workspace_files</code> / <code>sync_back_workspace_ref</code></td><td>Copies project files in/out while skipping caches and detecting host conflicts via SHA-256 base hashes.</td></tr>
+              <tr><td><code>warm_workspace</code> / <code>destroy_workspace_ref</code> / <code>needs_project_sync</code> / <code>format_sync_back_summary</code> / <code>parse_memory_mb</code></td><td>Lifecycle helpers for warming, tearing down, and reporting sandbox state.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">05 / SESSIONS &amp; DIAGNOSTICS</div>
+          <h2><code>sessions.py</code> &amp; <code>diagnostics.py</code></h2>
+          <p>JSON session persistence, live JSONL traces, and read-only Unix inspect sockets.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol</th><th scope="col">Signature &amp; Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>SessionMeta</code> / <code>SessionRecord</code></td><td>Dataclasses holding <code>session_id</code>, <code>updated_at</code>, <code>working_dir</code>, <code>model</code>, <code>session_usage</code>, and <code>history</code>.</td></tr>
+              <tr><td><code>save_session</code> / <code>load_session</code> / <code>list_sessions</code> / <code>load_latest_session</code> / <code>latest_session_id</code> / <code>delete_session</code></td><td>CRUD helpers persisting sessions under <code>~/.config/small-coder/sessions/</code> (or custom <code>sessions_dir</code>).</td></tr>
+              <tr><td><code>default_sessions_dir</code> / <code>new_session_id</code></td><td>Default session path and collision-resistant ID generator.</td></tr>
+              <tr><td><code>TraceRecorder</code></td><td>Append-only JSONL event logger writing to <code>~/.config/small-coder/run/latest.jsonl</code>.</td></tr>
+              <tr><td><code>LiveInspectServer</code></td><td>Read-only <code>0600</code> Unix socket serving live TUI snapshots (<code>state</code>, <code>transcript</code>, <code>history</code>, <code>all</code>).</td></tr>
+              <tr><td><code>query_live_instance</code> / <code>read_recent_trace</code> / <code>summarize_history</code> / <code>default_run_dir</code> / <code>ensure_run_dir</code></td><td>Async socket client and trace/history inspection helpers used by <code>small-coder --inspect</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>small-coder · Core &amp; Agent API</span>
+      <span><a href="guardrails.html">Next: Guardrails API →</a></span>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TUI, Theme, CLI &amp; Evals — small-coder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="scroll-progress" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="wordmark" href="index.html"><span class="wordmark-box">❯</span><span>small-coder</span></a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a href="tutorials.html">Tutorials</a>
+          <a href="api.html">Core API</a>
+          <a href="guardrails.html">Guardrails API</a>
+          <a class="is-active" href="ui-cli.html">TUI, CLI &amp; Evals</a>
+        </nav>
+        <div class="top-actions">
+          <a class="btn" href="index.html">← Overview</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-hero">
+        <div class="spec-num">FRONTEND, CLI &amp; BENCHMARKS</div>
+        <h1>TUI, Themes, CLI &amp; SWE-bench API.</h1>
+        <p>Complete reference for <code>small_coder.ui</code>, <code>small_coder.cli</code>, and <code>evals</code>.</p>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">01 / UI MODULES</div>
+          <h2><code>small_coder.ui.*</code></h2>
+          <p>Full-screen <code>prompt-toolkit</code> application, markdown/code/table renderer, themes, and Rich fallback display.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Module / Symbol</th><th scope="col">Details</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>ui.tui.FullScreenTUI</code></td><td>Main full-screen application owning transcript, scrollbar, queued banner, interactive pickers, <code>TextArea</code> editor, approvals, and footer.</td></tr>
+              <tr><td><code>ui.tui.TranscriptControl</code></td><td>Wrapped transcript viewport with tail-follow, mouse scroll/click/drag-copy, <code>jump_to_user(direction)</code>, and <code>find_text(query)</code>.</td></tr>
+              <tr><td><code>ui.tui.SafeguardsControl</code></td><td><code>Ctrl+P</code> scrollable panel listing active guardrail settings.</td></tr>
+              <tr><td><code>ui.tui.PromptCompleter</code> / <code>SlashCommandCompleter</code> / <code>FileReferenceCompleter</code></td><td>Slash-command + subcommand completion and <code>.gitignore</code>-aware <code>@file</code> fuzzy completion (<code>list_project_files</code>).</td></tr>
+              <tr><td><code>ui.tui.PickerState</code> / <code>SessionStatusState</code></td><td>Bottom-anchored selector state and footer status state (<code>format_footer_line</code>, <code>format_footer_lines</code>).</td></tr>
+              <tr><td><code>ui.tui.run_fullscreen_repl</code> / <code>should_use_fullscreen</code></td><td>Async TUI entry point with automatic exit sync-back (skipped on <code>/exit --no-sync</code> or <code>/exit!</code>) and TTY detection.</td></tr>
+              <tr><td><code>ui.tui_transcript.TranscriptState</code> / <code>TranscriptEntry</code> / <code>wrap_styled_lines</code></td><td>Structured entry store rendering Markdown headings, lists, quotes, syntax-highlighted code blocks, aligned tables, diffs, and collapsible thinking/tool rows.</td></tr>
+              <tr><td><code>ui.tui_theme</code></td><td><code>TuiPalette</code>, <code>DEFAULT_PALETTE</code>, <code>LIGHT_PALETTE</code>, <code>HIGH_CONTRAST_PALETTE</code>, <code>PALETTES</code>, <code>resolve_palette(name)</code>, <code>build_tui_style(palette)</code>.</td></tr>
+              <tr><td><code>ui.display</code></td><td><code>StreamDisplay</code> (headless Rich renderer), <code>format_token_count</code>, <code>format_tool_args</code>, <code>format_usage_summary</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">02 / CLI &amp; SLASH</div>
+          <h2><code>small_coder.cli</code></h2>
+          <p><code>build_parser</code>, <code>apply_cli_overrides</code>, <code>run_turn</code>, <code>handle_slash_command</code>, <code>run_repl</code>, <code>main</code>.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Flag / Slash Command</th><th scope="col">Behavior</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>--model</code> · <code>--base-url</code> · <code>--config</code> · <code>--working-dir</code></td><td>Override model, endpoint URL, TOML config path, or working directory.</td></tr>
+              <tr><td><code>--sandbox</code> · <code>--mode</code> · <code>--no-permission</code> · <code>--build-sandbox</code></td><td>Select sandbox backend, permission mode, YOLO mode, or build the polyglot image.</td></tr>
+              <tr><td><code>--theme &lt;dark|light|high-contrast&gt;</code> · <code>--no-thinking</code> · <code>--allow-extra-tools</code></td><td>Select TUI theme preset, disable thinking, or allow plugin tools beyond the 4-tool core.</td></tr>
+              <tr><td><code>--resume [ID]</code> / <code>--continue</code> · <code>--sessions-dir</code></td><td>Resume a saved session or specify session directory.</td></tr>
+              <tr><td><code>--debug</code> · <code>--log-file PATH</code> · <code>--inspect [WHAT]</code> · <code>--print-config</code></td><td>Diagnostics logging, live socket/trace JSON inspection, or resolved config dump.</td></tr>
+              <tr><td><code>/help</code> · <code>/tools</code> · <code>/settings</code> · <code>/usage</code> · <code>/hotkeys</code></td><td>Session info and shortcut reference.</td></tr>
+              <tr><td><code>/permissions</code> · <code>/sessions</code> · <code>/theme</code></td><td>Interactive arrow-key pickers (or direct argument switching).</td></tr>
+              <tr><td><code>/find &lt;query&gt;</code> · <code>/compact</code> · <code>/diffs</code> · <code>/expand</code> · <code>/sandbox</code> · <code>/sync-back</code></td><td>Transcript search, smart compaction, diff listing, and sandbox control.</td></tr>
+              <tr><td><code>/clear</code> · <code>/new</code> · <code>/resume [id]</code> · <code>/exit [--no-sync]</code> · <code>/exit!</code></td><td>Reset, start fresh, resume, or exit (with optional sync-back skip).</td></tr>
+              <tr><td><code>!cmd</code> · <code>!!cmd</code> · <code>Ctrl+G</code> · <code>Ctrl+F</code> · <code>Alt+Up</code> · <code>Alt+PgUp/PgDn</code></td><td>Inline shell commands (send / no-send), external editor, search, queue recall, and prompt jumping.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">03 / BENCHMARKS</div>
+          <h2><code>evals.swebench</code> &amp; <code>evals.runner</code></h2>
+          <p>Run SWE-bench Lite/Verified inside prebuilt Docker containers or run the local eval suite.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Symbol / Command</th><th scope="col">Signature &amp; Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>DATASET_MAP</code></td><td><code>{"lite": ("SWE-bench/SWE-bench_Lite", "test"), "verified": ("SWE-bench/SWE-bench_Verified", "test")}</code></td></tr>
+              <tr><td><code>DockerContainerBackend</code> / <code>DockerContainerCapability</code></td><td><code>WorkspaceBackend</code> (<code>SupportsCommands</code> + <code>SupportsFilesystem</code>) executing inside <code>/testbed</code> via <code>docker exec</code>.</td></tr>
+              <tr><td><code>solve_instance</code> / <code>run_swebench</code></td><td>Solves instances in prebuilt <code>linux/amd64</code> containers, writes <code>predictions.jsonl</code>, and scores via <code>swebench</code> or <code>--fast-grade</code>.</td></tr>
+              <tr><td><code>evals.runner</code> / <code>make eval</code></td><td>Executes the lightweight local pytest-verified eval tasks in <code>evals/tasks.py</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>small-coder · TUI, CLI &amp; Evals</span>
+      <span><a href="index.html">Back to Overview →</a></span>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

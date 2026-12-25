@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tutorials &amp; Extending — small-coder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="scroll-progress" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="wordmark" href="index.html"><span class="wordmark-box">❯</span><span>small-coder</span></a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a class="is-active" href="tutorials.html">Tutorials</a>
+          <a href="api.html">Core API</a>
+          <a href="guardrails.html">Guardrails API</a>
+          <a href="ui-cli.html">TUI, CLI &amp; Evals</a>
+        </nav>
+        <div class="top-actions">
+          <a class="btn" href="api.html">Core API →</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-hero">
+        <div class="spec-num">DEVELOPER TUTORIALS</div>
+        <h1>Build, extend, and embed small-coder.</h1>
+        <p>Step-by-step guides for running local MLX/Ollama models, writing zero-tool capability plugins, adding custom sandboxes, embedding in Python, and running SWE-bench.</p>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">01 / LOCAL SETUP</div>
+          <h2>Run Locally with MLX or Ollama</h2>
+          <p>Recommended TOML configuration and first-run commands.</p>
+        </div>
+        <div>
+          <pre><code>uv sync --dev
+uv run small-coder --config small-coder.mlx.toml
+
+# Recommended small-coder.mlx.toml
+[agent]
+model = "mlx-community/Qwen4-35B-A3B-4bit"
+base_url = "http://127.0.0.1:8000/v1"
+context_window = 131072
+max_tokens = 32768
+supports_thinking = true
+routine_thinking = "low"
+max_thinking_tokens = 8000
+
+[harness]
+detect_loops = true
+repeated_tool_threshold = 2
+repo_context = true
+
+[sandbox]
+backend = "apple-container"
+image = "small-coder-sandbox:latest"
+allow_internet_access = true</code></pre>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">02 / CAPABILITY PLUGINS</div>
+          <h2>Write a Zero-Tool Capability Plugin</h2>
+          <p>Keep the 4-tool invariant intact by hooking into <code>before_model_request</code> or <code>after_tool_call</code>.</p>
+        </div>
+        <div>
+          <pre><code># my_plugin.py
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import ModelRequest
+
+class ProjectChecklist(AbstractCapability[object]):
+    def __init__(self, note: str = "Run pytest before finishing.") -> None:
+        self.note = note
+
+    async def before_model_request(self, ctx, request_context):
+        request_context.messages.append(
+            ModelRequest.user_text_prompt(f"[Checklist] {self.note}")
+        )
+        return request_context</code></pre>
+          <p>Register in <code>small-coder.toml</code> or via entry-point group <code>small_coder.core.plugins</code>:</p>
+          <pre><code>[plugins]
+capabilities = [
+  { "my_plugin:ProjectChecklist" = { note = "Always run ruff + pytest." } }
+]</code></pre>
+          <p>If your plugin intentionally registers extra tools, pass <code>--allow-extra-tools</code> or set <code>allow_extra_tools = true</code>.</p>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">03 / SANDBOXES</div>
+          <h2>Polyglot Image &amp; Custom WorkspaceBackend</h2>
+          <p>Build the Python/Rust/Go container or plug in your own <code>WorkspaceBackend</code>.</p>
+        </div>
+        <div>
+          <pre><code># Build dedicated sandbox image (src/small_coder/sandbox/Containerfile)
+uv run small-coder --build-sandbox
+uv run small-coder --sandbox apple-container --mode auto
+
+# Custom WorkspaceBackend class via module:Class
+uv run small-coder --sandbox my_pkg.sandbox:MyWorkspaceBackend</code></pre>
+          <p>Unmounted sandboxes (<code>apple-container</code>, <code>smol</code>) sync files in once via <code>SyncProjectCapability</code> (skipping <code>.git</code>, <code>.venv</code>, caches) and sync modified files back on exit using SHA-256 base hashes. Pass <code>/exit --no-sync</code> or <code>/exit!</code> to discard container edits.</p>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">04 / PYTHON EMBEDDING</div>
+          <h2>Embed in Scripts &amp; CI Bots</h2>
+          <p>Construct the configured <code>Agent</code> and <code>UsageLimits</code> directly from Python.</p>
+        </div>
+        <div>
+          <pre><code>import asyncio
+from pathlib import Path
+from small_coder import build_agent, build_usage_limits, load_settings
+from small_coder.core.agent import compact_history
+
+async def main() -> None:
+    settings = load_settings(Path("small-coder.mlx.toml"))
+    settings.permissions.no_permission = True
+    agent = build_agent(settings)
+    limits = build_usage_limits(settings.harness)
+
+    result = await agent.run("Fix failing tests in tests/", usage_limits=limits)
+    print(result.output)
+
+    compacted, removed = compact_history(result.all_messages(), settings)
+    print(f"Compacted {removed} items; {len(compacted)} messages remain.")
+
+asyncio.run(main())</code></pre>
+        </div>
+      </section>
+
+      <section class="spec-section">
+        <div class="spec-aside">
+          <div class="spec-num">05 / DIAGNOSTICS &amp; EVALS</div>
+          <h2>Inspect Live Runs &amp; Run SWE-bench</h2>
+          <p>Query live TUI sockets or run SWE-bench Lite/Verified with <code>--fast-grade</code>.</p>
+        </div>
+        <div>
+          <pre><code># Live inspection (0600 Unix socket + JSONL trace)
+uv run small-coder --debug --log-file run.log
+uv run small-coder --inspect state
+uv run small-coder --inspect trace
+
+# SWE-bench Lite / Verified (fast-grade skips C-extension rebuilds for .py patches)
+uv run --with swebench --with datasets python -m evals.swebench \
+  --dataset lite --config small-coder.mlx.toml --limit 5 --fast-grade</code></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>small-coder · Tutorials</span>
+      <span><a href="api.html">Next: Core &amp; Agent API →</a></span>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
