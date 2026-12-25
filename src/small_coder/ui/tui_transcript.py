@@ -9,6 +9,8 @@ from typing import Literal
 
 from prompt_toolkit.utils import get_cwidth
 
+from small_coder.ui.markdown import parse_inline_markdown
+
 StyleFragment = tuple[str, str]
 StyledLine = list[StyleFragment]
 EntryKind = Literal[
@@ -30,15 +32,6 @@ _ORDERED_RE = re.compile(r"^(\s*)(\d+[.)])\s+(.*)$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)\s*(\S*)\s*$")
 _RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 _QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
-_INLINE_RE = re.compile(
-    r"(?P<ticks>`+)(?P<code>.+?)(?P=ticks)"
-    r"|\*\*(?P<bold>[^*\n]+?)\*\*"
-    r"|__(?P<bold2>[^_\n]+?)__"
-    r"|~~(?P<strike>[^~\n]+?)~~"
-    r"|\[(?P<link_text>[^\]]+)\]\((?P<link_url>[^)]+)\)"
-    r"|\*(?P<em_star>[^*\n]+?)\*"
-    r"|(?<!\w)_(?P<em_under>[^_\n]+?)_(?!\w)"
-)
 
 
 @dataclass
@@ -107,36 +100,32 @@ def _inline_fragments(
     """Render inline markdown spans while preserving unmatched literal text."""
     if depth > 3:
         return [_frag(base, text)]
+    
     fragments: StyledLine = []
-    pos = 0
-    for match in _INLINE_RE.finditer(text):
-        if match.start() > pos:
-            fragments.append(_frag(base, text[pos : match.start()]))
-        if match.group("code") is not None:
-            fragments.append(_frag("transcript.code", match.group("code")))
-        elif match.group("bold") is not None or match.group("bold2") is not None:
-            inner = match.group("bold") or match.group("bold2") or ""
-            fragments.extend(_inline_fragments(inner, base="transcript.strong", depth=depth + 1))
-        elif match.group("strike") is not None:
+    spans = parse_inline_markdown(text, depth=depth)
+    
+    for span in spans:
+        if span.kind == "text":
+            fragments.append(_frag(base, span.text))
+        elif span.kind == "code":
+            fragments.append(_frag("transcript.code", span.text))
+        elif span.kind == "bold":
+            fragments.extend(_inline_fragments(span.text, base="transcript.strong", depth=depth + 1))
+        elif span.kind == "strike":
             fragments.extend(
                 _inline_fragments(
-                    match.group("strike") or "",
+                    span.text,
                     base="transcript.assistant.faint",
                     depth=depth + 1,
                 )
             )
-        elif match.group("link_text") is not None:
-            label = match.group("link_text") or ""
-            url = match.group("link_url") or ""
-            fragments.append(_frag("transcript.link", label))
-            if url:
-                fragments.append(_frag("transcript.assistant.dim", f" ({url})"))
-        else:
-            inner = match.group("em_star") or match.group("em_under") or ""
-            fragments.extend(_inline_fragments(inner, base="transcript.emphasis", depth=depth + 1))
-        pos = match.end()
-    if pos < len(text):
-        fragments.append(_frag(base, text[pos:]))
+        elif span.kind == "link":
+            fragments.append(_frag("transcript.link", span.text))
+            if span.link_url:
+                fragments.append(_frag("transcript.assistant.dim", f" ({span.link_url})"))
+        elif span.kind == "em":
+            fragments.extend(_inline_fragments(span.text, base="transcript.emphasis", depth=depth + 1))
+    
     return fragments
 
 

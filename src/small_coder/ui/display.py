@@ -36,6 +36,7 @@ from rich.spinner import Spinner
 from rich.text import Text
 
 from small_coder.core.permissions import ApprovalPromptInfo
+from small_coder.ui.markdown import parse_inline_markdown
 
 _MAX_HISTORY_RECORDS = 30
 _EXIT_CODE_RE = re.compile(r"\[exit code:\s*(-?\d+)\]\s*$")
@@ -338,7 +339,29 @@ class StreamDisplay:
         self._stop_thinking(announce=True)
         self._saw_text = True
         self._ended_with_newline = delta.endswith("\n")
-        self.console.file.write(delta)
+        self._render_text_with_markdown(delta)
+
+    def _render_text_with_markdown(self, text: str) -> None:
+        """Render text with markdown formatting using Rich."""
+        spans = parse_inline_markdown(text)
+        
+        for span in spans:
+            if span.kind == "text":
+                self.console.file.write(span.text)
+            elif span.kind == "code":
+                self.console.file.write(f"\x1b[1m{span.text}\x1b[0m")
+            elif span.kind == "bold":
+                self.console.file.write(f"\x1b[1m{span.text}\x1b[0m")
+            elif span.kind == "strike":
+                self.console.file.write(f"\x1b[9m{span.text}\x1b[0m")
+            elif span.kind == "link":
+                if span.link_url:
+                    self.console.file.write(f"\x1b]8;;{span.link_url}\x07{span.text}\x1b]8;;\x07")
+                else:
+                    self.console.file.write(span.text)
+            elif span.kind == "em":
+                self.console.file.write(f"\x1b[3m{span.text}\x1b[0m")
+        
         self.console.file.flush()
 
     def on_rejected(self) -> None:
