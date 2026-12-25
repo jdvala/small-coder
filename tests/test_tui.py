@@ -338,34 +338,77 @@ def test_at_file_completion_finds_fuzzy_matches_and_skips_ignored(tmp_path: Path
 
     completer = FileReferenceCompleter(tmp_path)
     completions = list(completer.get_completions(Document("@app"), CompleteEvent()))
-    assert [c.text for c in completions][0] == "src/app.py"
+    assert [c.text for c in completions][0] == "@[src/app.py]"
+    assert completions[0].display_text == "src/app.py"
     assert all(c.start_position == -4 for c in completions)
     assert completions[0].display_meta_text == "file"
 
     after_space = list(completer.get_completions(Document("look at @ma"), CompleteEvent()))
-    assert "src/main.py" in [c.text for c in after_space]
+    assert "@[src/main.py]" in [c.text for c in after_space]
 
     assert list(completer.get_completions(Document("no reference"), CompleteEvent())) == []
+    assert list(completer.get_completions(Document("check @[src/app.py]"), CompleteEvent())) == []
 
     # Newly created files appear after cache invalidation or TTL expiration.
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "generated.md").write_text("# Doc\n", encoding="utf-8")
-    assert "docs/generated.md" not in [
+    assert "@[docs/generated.md]" not in [
         c.text for c in completer.get_completions(Document("@generated"), CompleteEvent())
     ]
     completer.invalidate()
-    assert "docs/generated.md" in [
+    assert "@[docs/generated.md]" in [
         c.text for c in completer.get_completions(Document("@generated"), CompleteEvent())
     ]
     ttl_completer = FileReferenceCompleter(tmp_path, cache_ttl_s=0.0)
     (tmp_path / "docs" / "second.md").write_text("# Doc 2\n", encoding="utf-8")
-    assert "docs/second.md" in [
+    assert "@[docs/second.md]" in [
         c.text for c in ttl_completer.get_completions(Document("@second"), CompleteEvent())
     ]
 
     prompt_completer = PromptCompleter(tmp_path)
     slash = list(prompt_completer.get_completions(Document("/set"), CompleteEvent()))
     assert [c.text for c in slash] == ["/settings"]
+
+
+@pytest.mark.anyio
+async def test_enter_accepts_selected_completion_without_submitting(tmp_path: Path) -> None:
+    from prompt_toolkit.buffer import CompletionState
+    from prompt_toolkit.completion import Completion
+
+    (tmp_path / "README.md").write_text("# hi\n", encoding="utf-8")
+    settings = AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path))
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
+    submitted: list[str] = []
+    tui.editor.buffer.accept_handler = lambda buf: bool(submitted.append(buf.text))
+
+    tui.editor.buffer.text = "check @REA"
+    tui.editor.buffer.cursor_position = len(tui.editor.buffer.text)
+    tui.editor.buffer.complete_state = CompletionState(
+        tui.editor.buffer.document,
+        completions=[Completion("@[README.md]", start_position=-4)],
+        complete_index=0,
+    )
+    assert tui.editor.buffer.complete_state.current_completion is not None
+
+    kb = tui._build_key_bindings()
+    enter_bindings = [b for b in kb.bindings if b.keys == (Keys.ControlM,) or b.keys == ("enter",)]
+
+    # Invoke the editor's enter handler directly with a minimal event.
+    class _FakeEvent:
+        current_buffer = tui.editor.buffer
+
+    enter_bindings[0].handler(cast(Any, _FakeEvent()))
+    assert tui.editor.buffer.text == "check @[README.md]"
+    assert tui.editor.buffer.complete_state is None
+    assert submitted == []
+
+    # Second Enter with no active completion submits the prompt.
+    enter_bindings[0].handler(cast(Any, _FakeEvent()))
+    assert submitted == ["check @[README.md]"]
 
 
 @pytest.mark.anyio

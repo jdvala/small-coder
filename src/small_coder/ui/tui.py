@@ -847,7 +847,12 @@ class FullScreenTUI:
 
         @kb.add("enter", filter=editor_focus)
         def _submit(event: KeyPressEvent) -> None:
-            event.current_buffer.validate_and_handle()
+            buf = event.current_buffer
+            state = buf.complete_state
+            if state is not None and state.current_completion is not None:
+                buf.apply_completion(state.current_completion)
+                return
+            buf.validate_and_handle()
 
         @kb.add("c-j", filter=editor_focus)
         def _newline(event: KeyPressEvent) -> None:

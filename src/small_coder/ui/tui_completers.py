@@ -13,7 +13,7 @@ from pathlib import Path
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-_FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@]*)$")
+_FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@\[]*)$")
 _IGNORED_DIRS = frozenset(
     {
         ".git",
@@ -214,7 +214,12 @@ class FileReferenceCompleter(Completer):
         ranked.sort()
         start = -(len(match.group(1)) + 1)
         for _, _, path in ranked[:_MAX_FILE_SUGGESTIONS]:
-            yield Completion(path, start_position=start, display=path, display_meta="file")
+            yield Completion(
+                f"@[{path}]",
+                start_position=start,
+                display=path,
+                display_meta="file",
+            )
 
 
 class PromptCompleter(Completer):
