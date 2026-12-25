@@ -201,6 +201,14 @@ def test_slash_commands_handle_tools_settings_usage_permissions_and_clear() -> N
     handled, should_exit, settings = handle_slash_command("/exit", settings, history, console)
     assert handled and should_exit
 
+    handled, should_exit, settings = handle_slash_command(
+        "/exit --no-sync", settings, history, console
+    )
+    assert handled and should_exit
+
+    handled, should_exit, settings = handle_slash_command("/exit!", settings, history, console)
+    assert handled and should_exit
+
 
 @pytest.mark.anyio
 async def test_run_repl_headless_multiturn_and_error_recovery(tmp_path: Path) -> None:

@@ -164,12 +164,19 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("/new", "", "Wipe context and start a fresh session"),
     SlashCommand("/resume", "[id]", "Restore a saved session or the latest one"),
     SlashCommand("/sessions", "", "List saved sessions"),
-    SlashCommand("/exit", "", "Exit small-coder"),
+    SlashCommand("/exit", "[--no-sync]", "Exit small-coder (--no-sync skips sandbox sync-back)"),
 )
 
 _SUBCOMMAND_CHOICES: dict[str, tuple[str, ...]] = {
     "/permissions": ("strict", "read-only", "auto", "full"),
+    "/exit": ("--no-sync",),
 }
+
+
+def _is_no_sync_exit(cmd: str, arg: str) -> bool:
+    """Return True when an exit command requests skipping sandbox sync-back."""
+    return cmd == "/exit!" or arg.strip().lower() in ("--no-sync", "no-sync", "nosync")
+
 
 _FILE_REF_RE = re.compile(r"(?:^|\s)@([^\s@]*)$")
 _IGNORED_DIRS = frozenset(
@@ -1106,6 +1113,7 @@ class FullScreenTUI:
         self._turn_task: asyncio.Task[None] | None = None
         self._cancel_requested = False
         self._should_exit = False
+        self.skip_sync_back = False
         self._sandbox_notice: TranscriptEntry | None = None
         self._guard_notice: TranscriptEntry | None = None
         self._guard_reported_this_step = False
@@ -1913,7 +1921,8 @@ class FullScreenTUI:
         parts = text.strip().split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
-        if cmd in ("/exit", "/quit"):
+        if cmd in ("/exit", "/quit", "/exit!"):
+            self.skip_sync_back = _is_no_sync_exit(cmd, arg)
             self._request_exit()
             return
         if cmd == "/help":
@@ -2269,7 +2278,7 @@ async def run_fullscreen_repl(
     finally:
         ref = tui.status.active_workspace_ref
         if ref is not None:
-            if needs_project_sync(settings.sandbox):
+            if needs_project_sync(settings.sandbox) and not tui.skip_sync_back:
                 syncer = build_workspace_ref_syncer(settings.sandbox)
                 try:
                     files = await syncer(ref)
