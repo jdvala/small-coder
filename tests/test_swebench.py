@@ -23,8 +23,9 @@ def test_dataset_map_and_settings_preparation() -> None:
     assert DATASET_MAP["verified"] == ("SWE-bench/SWE-bench_Verified", "test")
 
     prepared = _prepare_swebench_settings(AppSettings(_env_file=None))
-    assert prepared.sandbox.working_dir == Path("/testbed")
+    assert prepared.sandbox.working_dir == Path.cwd()
     assert prepared.sandbox.mount_project is False
+    assert prepared.harness.repo_context is False
     assert prepared.permissions.no_permission is True
 
 

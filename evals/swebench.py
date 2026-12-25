@@ -195,8 +195,10 @@ def _make_log_handler(log_path: Path) -> Any:
 
     def _write(line: str) -> None:
         elapsed = time.monotonic() - started
+        formatted = f"[{elapsed:6.1f}s] {line}"
+        print(f"  {formatted}", flush=True)
         with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(f"[{elapsed:6.1f}s] {line}\n")
+            fh.write(formatted + "\n")
 
     async def _on_events(_ctx: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
         async for event in events:
@@ -214,14 +216,13 @@ def _ensure_image(image: str) -> None:
     )
     if inspect.returncode == 0:
         return
+    print(f"  Pulling {image}...", flush=True)
     pull = subprocess.run(
         ["docker", "pull", "--platform", "linux/amd64", image],
-        capture_output=True,
-        text=True,
         check=False,
     )
     if pull.returncode != 0:
-        raise RuntimeError(f"Failed to pull {image}: {pull.stderr.strip()}")
+        raise RuntimeError(f"Failed to pull {image}")
 
 
 def _start_container(image: str) -> str:
@@ -271,14 +272,17 @@ def _prepare_swebench_settings(settings: AppSettings) -> AppSettings:
     sandbox = settings.sandbox.model_copy(
         update={
             "backend": "local",
-            "working_dir": Path("/testbed"),
+            "working_dir": Path.cwd(),
             "mount_project": False,
         }
     )
+    harness = settings.harness.model_copy(update={"repo_context": False})
     permissions = settings.permissions.model_copy(
         update={"mode": "full", "ask_every_tool": False, "no_permission": True}
     )
-    return settings.model_copy(update={"sandbox": sandbox, "permissions": permissions})
+    return settings.model_copy(
+        update={"sandbox": sandbox, "harness": harness, "permissions": permissions}
+    )
 
 
 def _strip_workspace_capability(
