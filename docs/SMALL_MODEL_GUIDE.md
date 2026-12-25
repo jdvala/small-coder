@@ -114,24 +114,3 @@ uv run python -m evals.runner --model ollama:qwen4 --task nested_indent
 ```
 
 Reports pass/fail, elapsed time, requests, tool calls, `edit_file` retries, normalized-indent recoveries, syntax warnings, and `tok/s`.
-
-### Terminal-Bench 2.0 via Harbor (`evals/harbor_agent.py`)
-`SmallCoderHarborAgent` bridges Harbor's `BaseEnvironment.exec(...)` into `pydantic_ai`'s `WorkspaceBackend` (`HarborWorkspaceBackend`), so `small-coder` runs on your host (reaching your local MLX/Ollama server directly) while all 4 tools execute inside Harbor's Docker task container:
-
-```bash
-# 1. Start Docker daemon on macOS (Colima) and ensure docker-compose plugin is linked
-colima start
-mkdir -p ~/.docker/cli-plugins
-ln -sfn /opt/homebrew/bin/docker-compose ~/.docker/cli-plugins/docker-compose
-
-# 2. Run 1 task (or --n-tasks 5 / --include-task-name <name>)
-PYTHONPATH=. SMALL_CODER_CONFIG=small-coder.mlx.toml uv run --with harbor harbor run \
-  --dataset terminal-bench@2.0 \
-  --n-tasks 1 \
-  --agent evals.harbor_agent:SmallCoderHarborAgent \
-  --n-concurrent 1 \
-  --jobs-dir jobs/small-coder
-
-# 3. Tail live tool calls in another terminal
-tail -f jobs/small-coder/*/*/agent/small_coder.log
-```

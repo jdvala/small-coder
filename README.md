@@ -83,7 +83,7 @@ src/small_coder/
     └── display.py       # Headless Rich streaming display, token formatting, diffs, approval cards
 ```
 
-See [docs/SMALL_MODEL_GUIDE.md](docs/SMALL_MODEL_GUIDE.md) for a deep dive into thinking-budget recovery, `RepeatedToolGuard`, edit/syntax safeguards, configuration, and benchmarking (`evals/` + Terminal-Bench).
+See [docs/SMALL_MODEL_GUIDE.md](docs/SMALL_MODEL_GUIDE.md) for a deep dive into thinking-budget recovery, `RepeatedToolGuard`, edit/syntax safeguards, and configuration.
 
 See [TUI_UI_IMPROVEMENT.md](TUI_UI_IMPROVEMENT.md) for the pi-parity gap analysis and remaining roadmap, and [TUI_PLAN.md](TUI_PLAN.md) / [TUI_TASKS.md](TUI_TASKS.md) for the historical Pax-inspired plan.
 
