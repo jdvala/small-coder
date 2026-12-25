@@ -127,6 +127,7 @@ function initHarness3D() {
   camera.lookAt(0, -0.1, 0);
 
   const machine = new THREE.Group();
+  machine.position.set(1.65, -0.05, 0);
   scene.add(machine);
 
   // Materials
@@ -330,6 +331,8 @@ function initHarness3D() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    machine.position.x = w < 900 ? 0.1 : 1.65;
+    machine.scale.setScalar(w < 900 ? 0.78 : 1);
   }
   resize();
   window.addEventListener("resize", resize);
@@ -399,7 +402,8 @@ function initHarness3D() {
   const clock = new THREE.Clock();
   function animate() {
     const t = clock.getElapsedTime();
-    const targetExplode = exploded ? 1 : 0;
+    const scrollExplode = Math.min(1, window.scrollY / 420);
+    const targetExplode = exploded ? 1 : scrollExplode;
     explodeProgress += (targetExplode - explodeProgress) * 0.08;
 
     screenGroup.position.y = 0.85 + explodeProgress * 0.72;
@@ -524,13 +528,21 @@ function initMotionChoreography() {
     );
   }
 
-  const stage = document.querySelector(".stage-wrap");
+  const stage = document.querySelector(".stage-hud");
   if (stage) {
-    scroll(animate(stage, { y: [0, -24] }), {
+    scroll(animate(stage, { opacity: [1, 0.2] }), {
       target: document.querySelector(".hero") || undefined,
       offset: ["start start", "end start"],
     });
   }
+
+  document.querySelectorAll(".tool-key, .doc-card").forEach((card) => {
+    card.addEventListener("pointermove", (e) => {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    });
+  });
 
   inView(
     ".switch-grid, .doc-grid, .spec-section",

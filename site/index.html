@@ -41,43 +41,42 @@
 
     <main id="top">
       <section class="hero">
-        <div>
-          <div class="hero-kicker">v0.1.0 · pydantic-ai · MLX &amp; Ollama</div>
-          <h1>A 4-tool coding machine built for <span>local models</span>.</h1>
-          <p class="hero-copy">
-            20B–35B models stall in thinking loops, miss indentation in diffs, and blow context.
-            <strong>small-coder</strong> strips the toolset down to four physical switches—and runs
-            every safeguard underneath as zero-tool hooks.
-          </p>
-          <div class="cmd-strip">
-            <code>uv sync --dev &amp;&amp; uv run small-coder</code>
-            <button
-              class="btn copy-btn"
-              data-copy="uv sync --dev && uv run small-coder"
-              type="button"
-            >
-              Copy
-            </button>
-          </div>
-          <div class="hero-buttons">
-            <a class="btn btn-accent" href="tutorials.html">Tutorials</a>
-            <a class="btn" href="api.html">Core API</a>
-            <a class="btn" href="guardrails.html">Guardrails</a>
-            <a class="btn" href="ui-cli.html">TUI &amp; CLI</a>
+        <canvas id="scene-canvas" aria-label="Interactive 3D small-coder terminal and 4-tool stack"></canvas>
+        <div class="hero-fade" aria-hidden="true"></div>
+        <div class="hero-inner">
+          <div class="hero-content">
+            <div class="hero-kicker"><b>v0.1.0</b> · pydantic-ai · MLX &amp; Ollama</div>
+            <h1>Surgical code, <span>local</span> models.</h1>
+            <p class="hero-copy">
+              20B–35B models stall in thinking loops, drift on indentation, and overflow context.
+              <strong>small-coder</strong> strips the toolset to four physical switches—backed by
+              zero-tool guardrails underneath.
+            </p>
+            <div class="cmd-strip">
+              <code>uv sync --dev &amp;&amp; uv run small-coder</code>
+              <button
+                class="btn copy-btn"
+                data-copy="uv sync --dev && uv run small-coder"
+                type="button"
+              >
+                Copy
+              </button>
+            </div>
+            <div class="hero-buttons">
+              <a class="btn btn-accent" href="tutorials.html">Start Tutorials</a>
+              <a class="btn" href="api.html">Core API</a>
+              <a class="btn" href="guardrails.html">Guardrails</a>
+            </div>
           </div>
         </div>
-
-        <div class="stage-wrap">
-          <canvas id="scene-canvas" aria-label="Interactive 3D small-coder terminal and 4-tool stack"></canvas>
-          <div class="stage-controls">
-            <span class="stage-caption">3D Harness · Drag to orbit · Click keys below</span>
-            <button class="btn" id="toggle-explode" type="button">Explode Layers</button>
-          </div>
+        <div class="stage-hud">
+          <span class="stage-caption">Drag to orbit · Scroll to explode</span>
+          <button class="btn" id="toggle-explode" type="button">Explode Layers</button>
         </div>
       </section>
 
-      <section class="switchboard" id="tools" aria-label="Interactive 4-tool switches">
-        <div class="switch-grid">
+      <section class="bento-wrap" id="tools">
+        <div class="switch-grid" aria-label="Interactive 4-tool switches">
           <button class="tool-key" data-tool-index="0" type="button">
             <span class="tool-key-num">01 / FS</span>
             <span class="tool-key-name">read_file</span>
@@ -99,29 +98,29 @@
             <p class="tool-key-desc">Sandboxed shell with persistent cwd, output caps, and git commit/merge guard.</p>
           </button>
         </div>
-      </section>
 
-      <section class="doc-grid" aria-label="Documentation sections">
-        <a class="doc-card" href="tutorials.html">
-          <span class="spec-num">01 / GUIDE</span>
-          <h3>Developer Tutorials &amp; Extending</h3>
-          <p>Run locally with MLX/Ollama, write zero-tool capability plugins, add custom sandboxes, embed in Python, and run SWE-bench.</p>
-        </a>
-        <a class="doc-card" href="api.html">
-          <span class="spec-num">02 / REFERENCE</span>
-          <h3>Core &amp; Agent Python API</h3>
-          <p>Every class and function across <code>agent.py</code>, <code>settings.py</code>, <code>model.py</code>, <code>permissions.py</code>, <code>plugins.py</code>, <code>sessions.py</code>, and <code>diagnostics.py</code>.</p>
-        </a>
-        <a class="doc-card" href="guardrails.html">
-          <span class="spec-num">03 / CAPABILITIES</span>
-          <h3>Small-Model Guardrails API</h3>
-          <p>Deep reference for <code>ThinkingBudgetDetector</code>, <code>RepeatedToolGuard</code>, <code>EditFileRecovery</code>, <code>ImmediateSyntaxCheck</code>, and <code>RepoSymbolMap</code>.</p>
-        </a>
-        <a class="doc-card" href="ui-cli.html">
-          <span class="spec-num">04 / INTERFACE &amp; EVALS</span>
-          <h3>TUI, Themes, CLI &amp; SWE-bench</h3>
-          <p><code>FullScreenTUI</code>, <code>TuiPalette</code> themes, <code>TranscriptState</code>, CLI flags, slash commands, and <code>evals.swebench</code>.</p>
-        </a>
+        <div class="doc-grid" aria-label="Documentation sections">
+          <a class="doc-card" href="tutorials.html">
+            <span class="spec-num">01 / GUIDE</span>
+            <h3>Developer Tutorials &amp; Extending</h3>
+            <p>Run locally with MLX/Ollama, write zero-tool <code>AbstractCapability</code> plugins, add custom sandboxes, embed in Python, and run SWE-bench.</p>
+          </a>
+          <a class="doc-card" href="api.html">
+            <span class="spec-num">02 / REFERENCE</span>
+            <h3>Core &amp; Agent Python API</h3>
+            <p>Every class and function across <code>agent.py</code>, <code>settings.py</code>, <code>model.py</code>, <code>permissions.py</code>, <code>plugins.py</code>, <code>sessions.py</code>, and <code>diagnostics.py</code>.</p>
+          </a>
+          <a class="doc-card" href="guardrails.html">
+            <span class="spec-num">03 / CAPABILITIES</span>
+            <h3>Small-Model Guardrails API</h3>
+            <p>Deep reference for <code>ThinkingBudgetDetector</code>, <code>RepeatedToolGuard</code>, <code>EditFileRecovery</code>, <code>ImmediateSyntaxCheck</code>, and <code>RepoSymbolMap</code>.</p>
+          </a>
+          <a class="doc-card" href="ui-cli.html">
+            <span class="spec-num">04 / INTERFACE &amp; EVALS</span>
+            <h3>TUI, Themes, CLI &amp; SWE-bench</h3>
+            <p><code>FullScreenTUI</code>, <code>TuiPalette</code> themes, <code>TranscriptState</code>, CLI flags, slash commands, and <code>evals.swebench</code>.</p>
+          </a>
+        </div>
       </section>
     </main>
 
