@@ -769,6 +769,21 @@ async def test_tui_sync_back_command_and_exit_autosync(
     )
     assert events == [("sync", ref), ("destroy", ref)]
 
+    events.clear()
+
+    async def fake_run_no_sync(self: FullScreenTUI) -> None:
+        self._on_workspace_ref(ref)
+        monkeypatch.setattr(self.app, "exit", lambda *_args, **_kwargs: None)
+        self._handle_slash("/exit --no-sync")
+
+    monkeypatch.setattr(FullScreenTUI, "run", fake_run_no_sync)
+    await run_fullscreen_repl(
+        AppSettings(_env_file=None, sandbox=sandbox),
+        agent=cast(Any, object()),
+        history_path=tmp_path / "history.txt",
+    )
+    assert events == [("destroy", ref)]
+
 
 def test_slashes_diffs_command_lists_modified_files(tmp_path: Path) -> None:
     settings = AppSettings(

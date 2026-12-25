@@ -55,7 +55,7 @@ HELP_TEXT = """Commands:
   /resume [id]                  Restore a saved session or the latest one
   /sessions                    List saved sessions
   /help                        Show this help
-  /exit                        Exit small-coder"""
+  /exit [--no-sync]            Exit small-coder (--no-sync skips sandbox sync-back)"""
 
 SLASH_COMMANDS = [
     "/help",
@@ -271,7 +271,7 @@ def handle_slash_command(
     cmd = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
 
-    if cmd in ("/exit", "/quit"):
+    if cmd in ("/exit", "/quit", "/exit!"):
         return True, True, settings
     if cmd == "/help":
         console.print(HELP_TEXT)
@@ -389,11 +389,15 @@ def _format_turn_error(exc: Exception, settings: AppSettings) -> str:
 
 
 async def _cleanup_sandbox_ref(
-    settings: AppSettings, active_ref: WorkspaceRef | None, console: Console
+    settings: AppSettings,
+    active_ref: WorkspaceRef | None,
+    console: Console,
+    *,
+    sync_back: bool = True,
 ) -> None:
     if active_ref is None:
         return
-    if needs_project_sync(settings.sandbox):
+    if sync_back and needs_project_sync(settings.sandbox):
         syncer = build_workspace_ref_syncer(settings.sandbox)
         try:
             files = await syncer(active_ref)
@@ -477,6 +481,7 @@ async def run_repl(
 
     _print_banner(settings, console)
 
+    skip_sync_back = False
     try:
         while True:
             try:
@@ -559,6 +564,11 @@ async def run_repl(
             )
             if handled:
                 if should_exit:
+                    parts = text.strip().split(maxsplit=1)
+                    cmd = parts[0].lower()
+                    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+                    if cmd == "/exit!" or arg in ("--no-sync", "no-sync", "nosync"):
+                        skip_sync_back = True
                     break
                 if updated is not settings:
                     settings = updated
@@ -590,7 +600,7 @@ async def run_repl(
             else:
                 _save_session()
     finally:
-        await _cleanup_sandbox_ref(settings, active_ref, console)
+        await _cleanup_sandbox_ref(settings, active_ref, console, sync_back=not skip_sync_back)
 
 
 async def _run_cli(args: argparse.Namespace, console: Console) -> int:
