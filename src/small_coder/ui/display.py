@@ -159,10 +159,13 @@ def format_token_count(tokens: int) -> str:
 
 def format_usage_summary(usage: RunUsage, elapsed_s: float) -> str:
     """Render a compact single-line token, request, and timing summary."""
+    uncached_in = max(0, usage.input_tokens - usage.cache_read_tokens)
     parts = [
-        f"{format_token_count(usage.input_tokens)} in",
+        f"{format_token_count(uncached_in)} in",
         f"{format_token_count(usage.output_tokens)} out",
     ]
+    if usage.cache_read_tokens:
+        parts.append(f"{format_token_count(usage.cache_read_tokens)} cached")
     if usage.output_reasoning_tokens:
         parts.append(f"{format_token_count(usage.output_reasoning_tokens)} reasoning")
     if usage.tool_calls:

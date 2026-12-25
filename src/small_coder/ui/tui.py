@@ -409,7 +409,10 @@ def format_footer_line(
     cwd = state.settings.sandbox.working_dir.name or str(state.settings.sandbox.working_dir)
     scroll = " · ↑ scrolled" if scrolled else ""
     usage = state.session_usage
-    totals = f"↑{format_token_count(usage.input_tokens)} ↓{format_token_count(usage.output_tokens)}"
+    uncached_in = max(0, usage.input_tokens - usage.cache_read_tokens)
+    totals = f"↑{format_token_count(uncached_in)} ↓{format_token_count(usage.output_tokens)}"
+    if usage.cache_read_tokens:
+        totals = f"{totals} · cached {format_token_count(usage.cache_read_tokens)}"
     full = (
         f" {cwd} · {state.settings.agent.model} · {perm} · {sandbox} · "
         f"ctx {ctx_pct}% · {totals}{scroll}"

@@ -96,6 +96,13 @@ def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
     )
     assert "↑23.4k ↓1.2k" in format_footer_line(k_state, width=120)
 
+    cached_state = SessionStatusState(
+        settings=settings,
+        session_usage=RunUsage(input_tokens=23_450, cache_read_tokens=20_000, output_tokens=1_200),
+        last_context_tokens=4096,
+    )
+    assert "↑3.5k ↓1.2k · cached 20k" in format_footer_line(cached_state, width=140)
+
     state.last_turn_summary = "1943 in · 42 out · 1 req · 9.0s (4.7 tok/s)"
     _, usage = format_footer_lines(state, width=120)
     assert usage.strip() == state.last_turn_summary
