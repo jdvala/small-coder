@@ -477,7 +477,8 @@ def _grade_fast(
                 text=True,
             )
             log_file.write_text(
-                f"{marker}{apply.stdout}{apply.stderr}\n{ev.stdout}{ev.stderr}",
+                f"{marker}{apply.stdout}{apply.stderr}\n"
+                f">>>>> Start Test Output\n{ev.stdout}{ev.stderr}\n>>>>> End Test Output\n",
                 encoding="utf-8",
             )
         finally:
