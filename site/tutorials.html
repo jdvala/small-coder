@@ -106,11 +106,19 @@ capabilities = [
         </div>
         <div>
           <pre><code># Build dedicated sandbox image (src/small_coder/sandbox/Containerfile)
+# Uses `container` on Apple Silicon or `docker` on Windows/Linux
 uv run small-coder --build-sandbox
+
+# macOS Apple Silicon (micro-VM)
 uv run small-coder --sandbox apple-container --mode auto
+
+# Windows (Docker Desktop + WSL2) &amp; Linux
+uv run small-coder --build-sandbox --sandbox docker
+uv run small-coder --sandbox docker --mode auto
 
 # Custom WorkspaceBackend class via module:Class
 uv run small-coder --sandbox my_pkg.sandbox:MyWorkspaceBackend</code></pre>
+          <p><strong>On Windows:</strong> <code>apple-container</code> is macOS Apple Silicon only. Install <strong>Docker Desktop</strong> with the WSL2 backend (or run inside WSL2) and set <code>backend = "docker"</code> in <code>small-coder.toml</code> (with <code>mount_project = true</code>). You can also use <code>--sandbox boxlite</code> after <code>uv sync --extra boxlite</code>.</p>
           <p>Unmounted sandboxes (<code>apple-container</code>, <code>smol</code>) sync files in once via <code>SyncProjectCapability</code> (skipping <code>.git</code>, <code>.venv</code>, caches) and sync modified files back on exit using SHA-256 base hashes. Pass <code>/exit --no-sync</code> or <code>/exit!</code> to discard container edits.</p>
         </div>
       </section>
