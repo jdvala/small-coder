@@ -271,17 +271,36 @@ def _render_assistant(entry: TranscriptEntry) -> list[StyledLine]:
     return rendered
 
 
-def _render_thinking(entry: TranscriptEntry, *, show_thinking: bool) -> list[StyledLine]:
+def _rolling_thinking_line(phase: int | None) -> StyledLine:
+    label = "Thinking..."
+    pos = (phase or 0) % len(label)
+    frags: StyledLine = [_frag("transcript.thinking.dim", "  ")]
+    for idx, ch in enumerate(label):
+        dist = (idx - pos) % len(label)
+        style = "transcript.thinking.glow" if dist < 3 else "transcript.thinking.dim"
+        frags.append(_frag(style, ch))
+    return frags
+
+
+def _render_thinking(
+    entry: TranscriptEntry,
+    *,
+    show_thinking: bool,
+    thinking_phase: int | None = None,
+) -> list[StyledLine]:
     chars = len(entry.text)
     if chars == 0:
         if entry.streaming:
-            return [[_frag("transcript.thinking.header", "  ▸ ✦ Thinking...")]]
+            return [_rolling_thinking_line(thinking_phase)]
         return []
-    marker = "▾" if show_thinking else "▸"
-    header = f"  {marker} ✦ Thinking"
+    header = (
+        _rolling_thinking_line(thinking_phase)
+        if entry.streaming
+        else [_frag("transcript.thinking.header", "  Thinking")]
+    )
     if not show_thinking:
-        return [[_frag("transcript.thinking.header", header)]]
-    lines: list[StyledLine] = [[_frag("transcript.thinking.header", header)]]
+        return [header]
+    lines: list[StyledLine] = [header]
     for line in _split_text_lines(entry.text):
         lines.append(
             [_frag("transcript.thinking.header", "  ┆ "), _frag("transcript.thinking", line)]
@@ -450,6 +469,7 @@ class TranscriptState:
     entries: list[TranscriptEntry] = field(default_factory=list)
     show_tool_outputs: bool = False
     show_thinking: bool = False
+    thinking_phase: int | None = None
 
     def clear(self) -> None:
         self.entries.clear()
@@ -624,7 +644,11 @@ class TranscriptState:
             return _render_assistant(entry)
         expanded = self._is_expanded(entry)
         if entry.kind == "thinking":
-            return _render_thinking(entry, show_thinking=expanded)
+            return _render_thinking(
+                entry,
+                show_thinking=expanded,
+                thinking_phase=self.thinking_phase,
+            )
         if entry.kind == "tool_call":
             return _render_tool_call(entry)
         if entry.kind == "tool_result":
