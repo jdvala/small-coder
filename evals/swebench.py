@@ -405,6 +405,94 @@ def _load_instances(
     return rows
 
 
+_NATIVE_EXTS = (".c", ".cc", ".cpp", ".h", ".hpp", ".pyx", ".pxd", "setup.py", "pyproject.toml")
+
+
+def _patch_touches_native(patch: str) -> bool:
+    for line in patch.splitlines():
+        if line.startswith(("+++ b/", "--- a/")):
+            path = line[6:].strip()
+            if path.endswith(_NATIVE_EXTS):
+                return True
+    return False
+
+
+def _fast_eval_script(eval_script_list: Sequence[str], patch: str) -> str:
+    """Drop editable `pip install` rebuilds when `patch` only touches Python files."""
+    if _patch_touches_native(patch):
+        return "\n".join(eval_script_list) + "\n"
+    kept = [
+        line
+        for line in eval_script_list
+        if "pip install" not in line and "setup.py build" not in line
+    ]
+    return "\n".join(kept) + "\n"
+
+
+def _grade_fast(
+    instances: Sequence[dict[str, Any]],
+    predictions: Sequence[dict[str, str]],
+    run_dir: Path,
+) -> dict[str, Any]:
+    """Grade patches via `docker exec` without rebuilding unchanged C extensions."""
+    make_test_spec = importlib.import_module("swebench.harness.utils").make_test_spec
+    get_eval_report = importlib.import_module("swebench.harness.grading").get_eval_report
+
+    by_id = {str(inst["instance_id"]): inst for inst in instances}
+    reports_dir = run_dir / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    summary: dict[str, Any] = {}
+
+    for pred in predictions:
+        iid = pred["instance_id"]
+        spec = make_test_spec(by_id[iid])
+        inst_dir = reports_dir / iid
+        inst_dir.mkdir(parents=True, exist_ok=True)
+        patch_file = inst_dir / "patch.diff"
+        eval_file = inst_dir / "eval.sh"
+        log_file = inst_dir / "test_output.txt"
+        patch_file.write_text(pred["model_patch"], encoding="utf-8")
+        eval_file.write_text(
+            _fast_eval_script(spec.eval_script_list, pred["model_patch"]),
+            encoding="utf-8",
+        )
+
+        print(f"Fast-grading {iid}...", flush=True)
+        _ensure_image(spec.image)
+        cid = _start_container(spec.image)
+        try:
+            subprocess.run(["docker", "cp", str(patch_file), f"{cid}:/tmp/patch.diff"], check=True)
+            subprocess.run(["docker", "cp", str(eval_file), f"{cid}:/eval.sh"], check=True)
+            apply = subprocess.run(
+                ["docker", "exec", cid, "git", "-C", "/testbed", "apply", "-v", "/tmp/patch.diff"],
+                capture_output=True,
+                text=True,
+            )
+            marker = (
+                ">>>>> Applied Patch:\n" if apply.returncode == 0 else ">>>>> Patch Apply Failed:\n"
+            )
+            ev = subprocess.run(
+                ["docker", "exec", cid, "bash", "/eval.sh"],
+                capture_output=True,
+                text=True,
+            )
+            log_file.write_text(
+                f"{marker}{apply.stdout}{apply.stderr}\n{ev.stdout}{ev.stderr}",
+                encoding="utf-8",
+            )
+        finally:
+            _stop_container(cid)
+
+        report = get_eval_report(spec, pred, str(log_file), include_tests_status=True)
+        summary[iid] = report[iid]
+        print(f"  -> {iid}: resolved={report[iid].get('resolved')}", flush=True)
+
+    resolved = sum(1 for item in summary.values() if item.get("resolved"))
+    print(f"Fast-grade summary: {resolved}/{len(summary)} resolved")
+    (reports_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
 async def run_swebench(
     *,
     dataset_key: str,
@@ -414,6 +502,7 @@ async def run_swebench(
     instance_ids: Sequence[str] | None = None,
     timeout_sec: int = 900,
     evaluate: bool = True,
+    fast_grade: bool = False,
 ) -> Path:
     """Run `small-coder` on SWE-bench Lite or Verified and optionally score patches."""
     instances = _load_instances(dataset_key, limit=limit, instance_ids=instance_ids)
@@ -445,7 +534,9 @@ async def run_swebench(
                 fh.write(json.dumps(item) + "\n")
         print(f"  -> Patch bytes: {len(pred['model_patch'])}")
 
-    if evaluate and predictions:
+    if evaluate and predictions and fast_grade:
+        _grade_fast(instances, predictions, run_dir)
+    elif evaluate and predictions:
         run_evaluation = importlib.import_module("swebench.harness.run_evaluation")
 
         dataset_name, split = DATASET_MAP[dataset_key]
@@ -474,6 +565,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--instance-id", action="append", dest="instance_ids", default=None)
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--no-eval", action="store_true")
+    parser.add_argument(
+        "--fast-grade",
+        action="store_true",
+        help="Skip editable pip/C-extension rebuilds when grading pure-Python patches.",
+    )
     parser.add_argument("--run-dir", type=Path, default=None)
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -489,6 +585,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             instance_ids=args.instance_ids,
             timeout_sec=args.timeout,
             evaluate=not args.no_eval,
+            fast_grade=args.fast_grade,
         )
     )
     print(f"Predictions written to {run_dir / 'predictions.jsonl'}")

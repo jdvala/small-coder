@@ -67,3 +67,22 @@ async def test_docker_container_backend_executes_and_resolves_paths(
     assert res.stdout == "ok\n"
     assert calls[0][:4] == ("docker", "exec", "cid-1", "bash")
     assert backend._resolve("src/app.py") == "/testbed/src/app.py"
+
+
+def test_fast_eval_script_skips_pip_install_for_pure_python_patches() -> None:
+    from evals.swebench import _fast_eval_script
+
+    lines = [
+        "conda activate testbed",
+        "python -m pip install -e .[test] --verbose",
+        "pytest -rA astropy/modeling/tests/test_separable.py",
+    ]
+    py_patch = "--- a/astropy/modeling/separable.py\n+++ b/astropy/modeling/separable.py\n"
+    c_patch = "--- a/astropy/wcs/src/wcs.c\n+++ b/astropy/wcs/src/wcs.c\n"
+
+    fast = _fast_eval_script(lines, py_patch)
+    assert "pip install" not in fast
+    assert "pytest -rA" in fast
+
+    full = _fast_eval_script(lines, c_patch)
+    assert "pip install" in full
