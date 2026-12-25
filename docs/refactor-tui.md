@@ -75,22 +75,22 @@ Rules for every task below:
 
 ### Task 2.1: Create `ui/tui_chrome.py`
 
-- [ ] Define a read-only `ChromeContext` dataclass in `tui_chrome.py` holding
+- [x] Define a read-only `ChromeContext` dataclass in `tui_chrome.py` holding
       the state the fragment builders need: `status` (SessionStatusState),
       `transcript_control`, `queue` (list[str]), `picker` (PickerState | None),
       `busy` (bool), `spinner_index` (int), `theme_name` (str).
-- [ ] Move these fragment builders out of `FullScreenTUI` methods into
+- [x] Move these fragment builders out of `FullScreenTUI` methods into
       module-level functions taking `ChromeContext`:
       `_banner_title_fragments`, `_header_fragments`,
       `_editor_top_rule_fragments`, `_scrollbar_fragments`,
       `_queue_banner_fragments`, `_picker_fragments`, `_footer_fragments`
       (L969–1105).
-- [ ] Move the associated constants: `_BANNER_TITLE`, `_BANNER_ROWS`,
+- [x] Move the associated constants: `_BANNER_TITLE`, `_BANNER_ROWS`,
       `_BANNER_SUBTITLES`, `_HELP_TEXT`, `_SPINNER_FRAMES`; leave
       `_MAX_DIFF_LISTING` in `tui.py` (used by `/diffs`).
-- [ ] In `tui.py`, replace each removed method with a thin call into
+- [x] In `tui.py`, replace each removed method with a thin call into
       `tui_chrome` passing a `ChromeContext` built from `self`.
-- [ ] Run checks; confirm tests pass.
+- [x] Run checks; confirm tests pass.
 
 ### Task 2.2: Create `ui/tui_commands.py`
 
