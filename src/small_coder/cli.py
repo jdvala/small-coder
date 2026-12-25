@@ -160,6 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable debug logging to --log-file (or stderr when omitted).",
     )
     parser.add_argument(
+        "--theme",
+        choices=("dark", "light", "high-contrast"),
+        default="dark",
+        help="TUI color theme preset (default: dark).",
+    )
+    parser.add_argument(
         "--inspect",
         nargs="?",
         const="all",
@@ -421,6 +427,7 @@ async def run_repl(
     prompt_fn: PromptReader | None = None,
     resume: str | None = None,
     sessions_dir: Path | None = None,
+    theme: str = "dark",
 ) -> None:
     """Run an interactive multi-turn terminal coding session."""
     if prompt_fn is None and approver is None and should_use_fullscreen(console):
@@ -429,6 +436,7 @@ async def run_repl(
             agent=agent,
             resume=resume,
             sessions_dir=sessions_dir,
+            theme=theme,
         )
         return
     remembered: set[RememberedApproval] = set()
@@ -663,6 +671,7 @@ async def _run_cli(args: argparse.Namespace, console: Console) -> int:
         console=console,
         resume=getattr(args, "resume", None),
         sessions_dir=getattr(args, "sessions_dir", None),
+        theme=getattr(args, "theme", "dark"),
     )
     return 0
 

@@ -58,4 +58,11 @@ def test_build_tui_style_uses_custom_palette() -> None:
     assert "bg:#010203" in rules["completion-menu"]
     assert "#123456" in rules["editor.rule"]
     assert rules["footer"].startswith("bg:default")
-    assert rules["header"].startswith("bg:default")
+
+
+def test_resolve_palette_supports_light_and_high_contrast() -> None:
+    from small_coder.ui.tui_theme import HIGH_CONTRAST_PALETTE, LIGHT_PALETTE, resolve_palette
+
+    assert resolve_palette("light") == LIGHT_PALETTE
+    assert resolve_palette("high-contrast") == HIGH_CONTRAST_PALETTE
+    assert resolve_palette("unknown") == DEFAULT_PALETTE

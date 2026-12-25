@@ -34,6 +34,63 @@ class TuiPalette:
 
 DEFAULT_PALETTE = TuiPalette()
 
+LIGHT_PALETTE = TuiPalette(
+    text="#1f2328",
+    bright="#0d1117",
+    muted="#57606a",
+    dim="#8c959f",
+    accent="#9a6700",
+    tool="#1a7f37",
+    tool_body="#424a53",
+    thinking="#6e7781",
+    ok="#1a7f37",
+    error="#cf222e",
+    info="#0969da",
+    pink="#8250df",
+    approval_bg="#fff8c5",
+    approval_pill_bg="#fae17d",
+    bar_bg="#f6f8fa",
+    user_bg="#eaeef2",
+    assistant_bg="#f6f8fa",
+    bar_fg="#1f2328",
+    selection_bg="#ddf4ff",
+)
+
+HIGH_CONTRAST_PALETTE = TuiPalette(
+    text="#ffffff",
+    bright="#ffffff",
+    muted="#d0d7de",
+    dim="#8b949e",
+    accent="#ffd33d",
+    tool="#3fb950",
+    tool_body="#e6edf3",
+    thinking="#a5d6ff",
+    ok="#3fb950",
+    error="#ff7b72",
+    info="#79c0ff",
+    pink="#f778ba",
+    approval_bg="#2b141a",
+    approval_pill_bg="#4c1f2b",
+    bar_bg="#000000",
+    user_bg="#161b22",
+    assistant_bg="#0d1117",
+    bar_fg="#ffffff",
+    selection_bg="#1f6feb",
+)
+
+PALETTES: dict[str, TuiPalette] = {
+    "dark": DEFAULT_PALETTE,
+    "light": LIGHT_PALETTE,
+    "high-contrast": HIGH_CONTRAST_PALETTE,
+}
+
+
+def resolve_palette(name: str | None) -> TuiPalette:
+    """Return a named palette (`dark`, `light`, `high-contrast`), defaulting to dark."""
+    if not name:
+        return DEFAULT_PALETTE
+    return PALETTES.get(name.strip().lower(), DEFAULT_PALETTE)
+
 
 def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
     """Build the prompt-toolkit style map for the minimal flat interface."""
@@ -61,6 +118,7 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "frame.border": f"bg:default {palette.dim}",
         "frame.label": f"bg:default {palette.muted} bold",
         "editor": f"bg:default {palette.text}",
+        "editor.placeholder": f"bg:default {palette.dim} italic",
         "editor.rule": f"bg:default {palette.dim}",
         "editor.status": f"bg:default {palette.accent} bold",
         "editor.status.glow": f"bg:default {palette.bright} bold",
@@ -83,6 +141,10 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "transcript.quote": f"bg:{palette.assistant_bg} {palette.muted} italic",
         "transcript.code": f"bg:{palette.assistant_bg} {palette.info}",
         "transcript.code.block": f"bg:{palette.assistant_bg} {palette.tool}",
+        "transcript.code.keyword": f"bg:{palette.assistant_bg} {palette.pink} bold",
+        "transcript.code.string": f"bg:{palette.assistant_bg} {palette.accent}",
+        "transcript.code.comment": f"bg:{palette.assistant_bg} {palette.dim} italic",
+        "transcript.code.number": f"bg:{palette.assistant_bg} {palette.info}",
         "transcript.link": f"bg:{palette.assistant_bg} {palette.info} underline",
         "transcript.dim": f"bg:default {palette.muted}",
         "transcript.faint": f"bg:default {palette.dim} italic",
@@ -122,5 +184,12 @@ def build_tui_style(palette: TuiPalette = DEFAULT_PALETTE) -> Style:
         "safeguards.body": f"bg:{palette.assistant_bg} {palette.text}",
         "safeguards.dim": f"bg:{palette.assistant_bg} {palette.muted}",
         "safeguards.footer": f"bg:{palette.bar_bg} {palette.muted}",
+        "queue.bar": f"bg:{palette.user_bg} {palette.accent}",
+        "picker": f"bg:{palette.bar_bg} {palette.text}",
+        "picker.title": f"bg:{palette.bar_bg} {palette.accent} bold",
+        "picker.selected": f"bg:{palette.selection_bg} {palette.bright} bold",
+        "picker.hint": f"bg:{palette.bar_bg} {palette.muted}",
+        "scrollbar.background": f"bg:default {palette.dim}",
+        "scrollbar.button": f"bg:default {palette.muted}",
     }
     return Style.from_dict(rules)
