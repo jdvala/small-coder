@@ -25,7 +25,6 @@ from small_coder.ui.tui import (
     FileReferenceCompleter,
     FullScreenTUI,
     PromptCompleter,
-    SafeguardsControl,
     SessionStatusState,
     SlashCommandCompleter,
     TranscriptControl,
@@ -597,42 +596,6 @@ def test_stream_display_shows_chunked_diff_when_event_diff_is_headers_only() -> 
     assert "+1 −1" in rendered
     assert "-old_line" in rendered
     assert "+new_line" in rendered
-
-
-def test_ctrl_p_safeguards_view_scrolls_and_toggles(tmp_path: Path) -> None:
-    settings = AppSettings(
-        _env_file=None,
-        sandbox=SandboxSettings(working_dir=tmp_path),
-    )
-    tui = FullScreenTUI(
-        settings,
-        history=InMemoryHistory(),
-        sessions_dir=tmp_path / "sessions",
-    )
-    assert tui._show_safeguards is False
-    assert tui.toggle_safeguards() is True
-
-    control = tui.safeguards_control
-    assert isinstance(control, SafeguardsControl)
-    content = control.create_content(width=60, height=6)
-    assert content.line_count == 6
-    top_text = "\n".join(
-        "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
-    )
-    assert "smaller (20B–30B) models" in top_text
-
-    control.scroll_down(4)
-    assert control.scroll_offset == 4
-    control.scroll_up(2)
-    assert control.scroll_offset == 2
-    control.scroll_down(100)
-    scrolled = control.create_content(width=60, height=6)
-    bottom_text = "\n".join(
-        "".join(part[1] for part in scrolled.get_line(i)) for i in range(scrolled.line_count)
-    )
-    assert "parallel_tool_calls" in bottom_text
-
-    assert tui.toggle_safeguards() is False
 
 
 @pytest.mark.anyio
