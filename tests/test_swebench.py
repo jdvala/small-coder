@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from pydantic_ai.capabilities import AbstractCapability
 
 from evals.swebench import (
     DATASET_MAP,
