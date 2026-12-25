@@ -31,24 +31,24 @@ _INLINE_RE = re.compile(
 
 def parse_inline_markdown(text: str, *, depth: int = 0) -> list[Span]:
     """Parse inline markdown and return a list of spans.
-    
+
     Args:
         text: The text to parse
         depth: Recursion depth (max 3 to prevent infinite loops)
-    
+
     Returns:
         List of Span objects representing the parsed markdown
     """
     if depth > 3:
         return [Span(kind="text", text=text)]
-    
+
     spans: list[Span] = []
     pos = 0
-    
+
     for match in _INLINE_RE.finditer(text):
         if match.start() > pos:
-            spans.append(Span(kind="text", text=text[pos:match.start()]))
-        
+            spans.append(Span(kind="text", text=text[pos : match.start()]))
+
         if match.group("code") is not None:
             spans.append(Span(kind="code", text=match.group("code")))
         elif match.group("bold") is not None or match.group("bold2") is not None:
@@ -63,34 +63,32 @@ def parse_inline_markdown(text: str, *, depth: int = 0) -> list[Span]:
         else:
             inner = match.group("em_star") or match.group("em_under") or ""
             spans.append(Span(kind="em", text=inner))
-        
+
         pos = match.end()
-    
+
     if pos < len(text):
         spans.append(Span(kind="text", text=text[pos:]))
-    
+
     return spans
 
 
 def spans_to_rich_markup(spans: list[Span]) -> str:
     """Convert spans to Rich markup string.
-    
+
     Args:
         spans: List of Span objects
-    
+
     Returns:
         Rich markup string (e.g., "[bold]text[/bold]")
     """
     if not spans:
         return ""
-    
+
     result = []
     for span in spans:
         if span.kind == "text":
             result.append(span.text)
-        elif span.kind == "code":
-            result.append(f"[bold]{span.text}[/bold]")
-        elif span.kind == "bold":
+        elif span.kind == "code" or span.kind == "bold":
             result.append(f"[bold]{span.text}[/bold]")
         elif span.kind == "strike":
             result.append(f"[strike]{span.text}[/strike]")
@@ -101,5 +99,5 @@ def spans_to_rich_markup(spans: list[Span]) -> str:
                 result.append(span.text)
         elif span.kind == "em":
             result.append(f"[italic]{span.text}[/italic]")
-    
+
     return "".join(result)

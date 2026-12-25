@@ -61,13 +61,13 @@ Rules for every task below:
 
 ### Task 1.3: Create `ui/tui_approval.py`
 
-- [ ] Move `_approval_choice_for_key` (L165–175), `_approval_fragments`
+- [x] Move `_approval_choice_for_key` (L165–175), `_approval_fragments`
       (L676–687), and `_approval_hint_fragments` (L690–714) into
       `tui_approval.py`.
-- [ ] Move the `PendingApproval` dataclass (L432–437) here as well — it is
+- [x] Move the `PendingApproval` dataclass (L432–437) here as well — it is
       pure approval state, not orchestrator state.
-- [ ] Update imports in `tui.py`; re-export for compatibility.
-- [ ] Run checks; confirm tests pass.
+- [x] Update imports in `tui.py`; re-export for compatibility.
+- [x] Run checks; confirm tests pass.
 
 ---
 

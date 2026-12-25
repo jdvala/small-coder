@@ -351,9 +351,7 @@ class StreamDisplay:
         for span in spans:
             if span.kind == "text":
                 self.console.file.write(span.text)
-            elif span.kind == "code":
-                self.console.file.write(f"\x1b[1m{span.text}\x1b[0m")
-            elif span.kind == "bold":
+            elif span.kind == "code" or span.kind == "bold":
                 self.console.file.write(f"\x1b[1m{span.text}\x1b[0m")
             elif span.kind == "strike":
                 self.console.file.write(f"\x1b[9m{span.text}\x1b[0m")

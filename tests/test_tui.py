@@ -885,7 +885,7 @@ def test_slashes_sandbox_command_reports_settings(tmp_path: Path) -> None:
 def test_new_command_wipes_context_usage_and_session_permissions(tmp_path: Path) -> None:
     settings = AppSettings(
         _env_file=None,
-        sandbox=SandboxSettings(backend="apple-container", working_dir=tmp_path),
+        sandbox=SandboxSettings(backend="local", working_dir=tmp_path),
     )
     tui = FullScreenTUI(
         settings,
@@ -1178,3 +1178,48 @@ async def test_tui_welcome_theme_picker_find_jump_and_shell_shortcut(tmp_path: P
     tui._queue.append("queued prompt")
     banner = "".join(part[1] for part in tui._queue_banner_fragments())
     assert "Queued (1): queued prompt" in banner
+
+
+@pytest.mark.anyio
+async def test_live_status_tracks_phase_and_auto_clears_guard_warnings(tmp_path: Path) -> None:
+    from pydantic_ai.messages import (
+        FunctionToolCallEvent,
+        FunctionToolResultEvent,
+        PartStartEvent,
+        TextPart,
+        ThinkingPart,
+        ToolCallPart,
+        ToolReturnPart,
+    )
+
+    settings = AppSettings(_env_file=None, sandbox=SandboxSettings(working_dir=tmp_path))
+    tui = FullScreenTUI(
+        settings,
+        history=InMemoryHistory(),
+        sessions_dir=tmp_path / "sessions",
+    )
+    tui._turn_started = 1.0
+
+    # Guard warning is shown immediately, then cleared when normal streaming/tool activity resumes.
+    tui._on_live_status("Repeated read_file — pivoting")
+    assert tui.status.live_status == "Repeated read_file — pivoting"
+    assert tui._live_is_guard is True
+
+    async def _events():
+        yield PartStartEvent(index=0, part=ThinkingPart(content="plan"))
+        assert tui.status.live_status.startswith("Thinking… · ")
+        assert tui._live_is_guard is False
+        yield FunctionToolCallEvent(
+            part=ToolCallPart("run_command", {"command": "pytest -q"}, tool_call_id="c1")
+        )
+        assert tui.status.live_status.startswith("Running pytest -q · ")
+        yield FunctionToolResultEvent(
+            part=ToolReturnPart("run_command", "2 passed\n", tool_call_id="c1")
+        )
+        assert tui.status.live_status.startswith("Thinking… · ")
+        yield PartStartEvent(index=1, part=TextPart(content="Done"))
+        assert tui.status.live_status.startswith("Streaming… · ")
+
+    await tui._stream_events(None, _events())
+    tui._finish_turn()
+    assert tui.status.live_status == ""

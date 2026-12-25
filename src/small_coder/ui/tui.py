@@ -14,7 +14,6 @@ import sys
 import tempfile
 import time
 from collections.abc import AsyncIterable, Callable, Generator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +94,12 @@ from small_coder.core.plugins import PluginError, format_sync_back_summary, need
 from small_coder.core.settings import AppSettings, permission_mode_label
 from small_coder.sandbox import format_sandbox_error
 from small_coder.ui.display import format_tool_args, format_usage_summary
+from small_coder.ui.tui_approval import (  # noqa: F401
+    PendingApproval,
+    _approval_choice_for_key,
+    _approval_fragments,
+    _approval_hint_fragments,
+)
 from small_coder.ui.tui_chrome import (
     _HELP_TEXT,
     _SPINNER_FRAMES,
@@ -153,19 +158,6 @@ _PERMISSION_MODES: dict[str, tuple[str, bool]] = {
 }
 
 
-def _approval_choice_for_key(key: str, *, person_only: bool) -> ApprovalOutcome | None:
-    lower = key.lower()
-    if key in (Keys.ControlM, Keys.ControlJ, Keys.Enter, "\r", "\n") or lower == "y":
-        return ApprovalOutcome(approved=True, scope="once")
-    if key in (Keys.Escape, Keys.ControlC) or lower == "n":
-        return ApprovalOutcome(approved=False, reason="Denied by user.")
-    if lower == "s" and not person_only:
-        return ApprovalOutcome(approved=True, scope="target")
-    if lower == "t" and not person_only:
-        return ApprovalOutcome(approved=True, scope="tool")
-    return None
-
-
 def _extract_exit_code(tool_name: str, outcome: str, content: str) -> int | None:
     if tool_name != "run_command":
         return None
@@ -183,14 +175,6 @@ def _error_text(exc: Exception, settings: AppSettings) -> str:
         endpoint = settings.agent.base_url or "http://localhost:11434/v1"
         return f"{msg}\nHint: check that your model server is running at {endpoint}."
     return format_sandbox_error(msg, backend=settings.sandbox.backend, image=settings.sandbox.image)
-
-
-@dataclass
-class PendingApproval:
-    """In-flight permission prompt rendered inline above the editor."""
-
-    info: ApprovalPromptInfo
-    future: asyncio.Future[ApprovalOutcome]
 
 
 class TranscriptStreamDisplay:
@@ -379,45 +363,21 @@ class _TranscriptLogHandler(logging.Handler):
         self._on_message(msg)
 
 
-def _approval_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
-    tool = info.call.tool_name
-    subject = " ".join(info.subject.splitlines()).strip()
-    if len(subject) > 96:
-        subject = f"{subject[:93]}..."
-    heading = f"Protected Command - `{tool}`" if info.person_only else f"Allow - `{tool}`"
-    return [
-        _text_fragment("approval.border", " ▎ "),
-        _text_fragment("approval.title", heading),
-        _text_fragment("approval.border", "\n ▎ "),
-        _text_fragment("approval.subject", subject),
-    ]
+_LIVE_TOOL_VERBS: dict[str, str] = {
+    "run_command": "Running",
+    "shell": "Running",
+    "read_file": "Reading",
+    "edit_file": "Editing",
+    "write_file": "Writing",
+}
 
 
-def _approval_hint_fragments(info: ApprovalPromptInfo) -> StyleAndTextTuples:
-    tool = info.call.tool_name
-    fragments: StyleAndTextTuples = [
-        _text_fragment("approval.border", " ▎ "),
-        _text_fragment("approval.key.primary", " Enter "),
-        _text_fragment("approval.hint", " Allow   "),
-    ]
-    if not info.person_only:
-        fragments.extend(
-            [
-                _text_fragment("approval.key", " s "),
-                _text_fragment("approval.hint", " This target   "),
-                _text_fragment("approval.key", " t "),
-                _text_fragment("approval.hint", f" All {tool}   "),
-            ]
-        )
-    fragments.extend(
-        [
-            _text_fragment("approval.key.danger", " Esc "),
-            _text_fragment("approval.hint", " Deny   "),
-            _text_fragment("approval.key", " d "),
-            _text_fragment("approval.hint", " Reason"),
-        ]
-    )
-    return fragments
+def _format_live_tool(part: ToolCallPart) -> str:
+    verb = _LIVE_TOOL_VERBS.get(part.tool_name, f"Running {part.tool_name}")
+    summary = format_tool_args(part)
+    if summary and summary != part.tool_name:
+        return f"{verb} {summary}"
+    return verb
 
 
 class FullScreenTUI:
@@ -473,6 +433,9 @@ class FullScreenTUI:
         self._current_token: CancellationToken | None = None
         self._spinner_index = 0
         self._spinner_task: asyncio.Task[None] | None = None
+        self._turn_started = 0.0
+        self._live_phase = ""
+        self._live_is_guard = False
         self._stream_refresh_handle: asyncio.TimerHandle | None = None
         self._last_stream_refresh = 0.0
         self._queue: list[str] = []
@@ -1038,10 +1001,25 @@ class FullScreenTUI:
         if task is not None and not task.done():
             task.cancel()
 
+    def _format_live_status(self) -> str:
+        if not self._live_phase:
+            return ""
+        if self._turn_started <= 0:
+            return self._live_phase
+        elapsed = max(0.0, time.perf_counter() - self._turn_started)
+        return f"{self._live_phase} · {elapsed:.1f}s"
+
+    def _set_live_phase(self, phase: str) -> None:
+        self._live_phase = phase
+        self._live_is_guard = False
+        self.status.live_status = self._format_live_status()
+
     async def _spin(self) -> None:
         try:
             while self._busy:
                 self._spinner_index = (self._spinner_index + 1) % len(_SPINNER_FRAMES)
+                if not self._live_is_guard and self._live_phase:
+                    self.status.live_status = self._format_live_status()
                 self._refresh()
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
@@ -1056,6 +1034,8 @@ class FullScreenTUI:
             self._refresh()
             return
         started = time.perf_counter()
+        self._turn_started = started
+        self._set_live_phase("Thinking…")
         token = self._current_token
         self._trace.record("turn_start", prompt=prompt[:240], history_len=len(self.history))
         try:
@@ -1101,6 +1081,9 @@ class FullScreenTUI:
     def _finish_turn(self) -> None:
         self._busy = False
         self.status.live_status = ""
+        self._live_phase = ""
+        self._live_is_guard = False
+        self._turn_started = 0.0
         self._sandbox_notice = None
         self._guard_notice = None
         self._guard_reported_this_step = False
@@ -1146,13 +1129,20 @@ class FullScreenTUI:
         )
         try:
             async for event in events:
-                if isinstance(event, FunctionToolCallEvent):
+                if isinstance(event, PartStartEvent):
+                    if isinstance(event.part, ThinkingPart):
+                        self._set_live_phase("Thinking…")
+                    elif isinstance(event.part, TextPart) and event.part.content:
+                        self._set_live_phase("Streaming…")
+                elif isinstance(event, FunctionToolCallEvent):
+                    self._set_live_phase(_format_live_tool(event.part))
                     self._trace.record(
                         "tool_call",
                         tool=event.part.tool_name,
                         args=str(event.part.args)[:200],
                     )
                 elif isinstance(event, FunctionToolResultEvent):
+                    self._set_live_phase("Thinking…")
                     self._trace.record(
                         "tool_result",
                         tool=event.part.tool_name,
@@ -1187,6 +1177,7 @@ class FullScreenTUI:
                 self._guard_notice.body = details
 
     def _on_live_status(self, message: str) -> None:
+        self._live_is_guard = True
         self.status.live_status = message
         self._guard_reported_this_step = True
         self._upsert_guard_notice(message)
@@ -1194,6 +1185,7 @@ class FullScreenTUI:
 
     def _on_guard_event(self, summary: str, details: str) -> None:
         self._trace.record("guard", summary=summary, details=details[:400])
+        self._live_is_guard = True
         self.status.live_status = summary
         self._guard_reported_this_step = True
         self._upsert_guard_notice(summary, details)

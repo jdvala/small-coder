@@ -296,7 +296,10 @@ def resolve_workspace(
 
     if backend == "apple-container":
         try:
-            from pydantic_ai_apple_container import AppleContainer
+            import importlib
+
+            module = importlib.import_module("pydantic_ai_apple_container")
+            AppleContainer = module.AppleContainer
         except ImportError as exc:
             raise PluginError(
                 "AppleContainer requires 'pydantic-ai-apple-container' (macOS Apple Silicon)."
