@@ -180,12 +180,13 @@ class DockerContainerCapability(AbstractCapability[Any]):
     container_id: str
     working_dir: str = "/testbed"
 
-    def get_workspace_ref(self, ctx: RunContext[Any]) -> WorkspaceRef:
-        _ = ctx
-        return WorkspaceRef(provider="docker", id=self.container_id)
-
-    def get_workspace_backend(self, ctx: RunContext[Any]) -> WorkspaceBackend:
-        _ = ctx
+    def get_workspace(
+        self,
+        ctx: RunContext[Any],
+        *,
+        ref: WorkspaceRef | None = None,
+    ) -> WorkspaceBackend:
+        _ = ctx, ref
         return DockerContainerBackend(self.container_id, working_dir=self.working_dir)
 
 
@@ -288,11 +289,7 @@ def _prepare_swebench_settings(settings: AppSettings) -> AppSettings:
 def _strip_workspace_capability(
     capabilities: Sequence[AbstractCapability[Any]],
 ) -> list[AbstractCapability[Any]]:
-    return [
-        cap
-        for cap in capabilities
-        if not (hasattr(cap, "get_workspace_backend") or hasattr(cap, "get_workspace_ref"))
-    ]
+    return [cap for cap in capabilities if not hasattr(cap, "get_workspace")]
 
 
 async def solve_instance(
