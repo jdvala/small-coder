@@ -99,15 +99,11 @@ body {
   text-decoration: none;
 }
 
-.wordmark-box {
-  display: inline-grid;
-  place-items: center;
+.wordmark-logo {
+  display: block;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), #ff9f68);
-  color: #050507;
-  font-size: 0.78rem;
+  border-radius: 6px;
 }
 
 .topnav {
