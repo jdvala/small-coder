@@ -102,6 +102,12 @@ def test_sandbox_label_and_footer_line_are_width_aware(tmp_path: Path) -> None:
     assert usage.strip() == state.last_turn_summary
     _, narrow_usage = format_footer_lines(state, width=20)
     assert len(narrow_usage) <= 20
+    assert not narrow_usage.endswith("42 o")
+
+    state.last_turn_summary = ""
+    _, hints_80 = format_footer_lines(state, width=80)
+    assert len(hints_80) <= 80
+    assert "Ctrl+T t" not in hints_80
 
 
 def test_approval_key_choices_and_person_only_guard() -> None:
@@ -128,7 +134,8 @@ def test_transcript_control_follows_tail_and_supports_scrollback() -> None:
     content = control.create_content(width=40, height=2)
     assert content.line_count == 2
     bottom = ["".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)]
-    assert "four" in "".join(bottom) or "five" in "".join(bottom)
+    assert "five" in "".join(bottom)
+    assert bottom[-1].strip() == ""
 
     control.scroll_up(2)
     assert not control.follow
@@ -207,18 +214,27 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert "Enter send" in header_text
     assert tui.settings.agent.model in header_text
     assert "strict" in header_text
+    assert header_text.splitlines()[3].startswith(" ▎ v")
     top_rule_fragments = tui._editor_top_rule_fragments()
     top_rule = "".join(part[1] for part in top_rule_fragments)
     assert "Working" in top_rule
     assert "───" in top_rule
     assert top_rule.endswith("─")
     assert not any(part[0] == "class:editor.status.glow" for part in top_rule_fragments)
-    footer_text = "".join(part[1] for part in tui._footer_fragments())
-    assert "Working" not in footer_text
+    tui.status.last_context_tokens = int(tui.settings.agent.context_window * 0.75)
+    assert any(part[0] == "class:footer.strong" for part in tui._footer_fragments())
+    tui.status.last_context_tokens = int(tui.settings.agent.context_window * 0.95)
+    assert any(part[0] == "class:transcript.error" for part in tui._footer_fragments())
+    tui.status.last_context_tokens = 0
     tui._busy = False
     idle_top_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
     assert "Working" not in idle_top_rule
     assert set(idle_top_rule) == {"─"}
+    tui.transcript_control.follow = False
+    tui.transcript_control.scroll_offset = 7
+    scrolled_rule = "".join(part[1] for part in tui._editor_top_rule_fragments())
+    assert "↑ 7L" in scrolled_rule
+    tui.transcript_control.scroll_to_bottom()
     approval_height = cast(Dimension, tui.approval_content_window.height)
     assert approval_height.min == 2
     assert approval_height.max == 2

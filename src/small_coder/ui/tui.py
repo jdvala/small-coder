@@ -378,6 +378,33 @@ def format_footer_line(
     return compact[: max(1, width)]
 
 
+def _truncate_delimited(text: str, *, width: int, sep: str = " · ") -> str:
+    """Truncate delimited text on separator boundaries when possible."""
+    if len(text) <= width:
+        return text
+    if width <= 1:
+        return text[: max(1, width)]
+    parts = text.split(sep)
+    if len(parts) == 1:
+        return text[:width]
+    kept = parts[0]
+    for part in parts[1:]:
+        candidate = f"{kept}{sep}{part}"
+        if len(candidate) > width:
+            break
+        kept = candidate
+    return kept[:width]
+
+
+def _context_pct_style(ctx_pct: int) -> str:
+    """Return semantic style token for context usage percentage."""
+    if ctx_pct >= 90:
+        return "transcript.error"
+    if ctx_pct >= 70:
+        return "footer.strong"
+    return "footer"
+
+
 def format_footer_lines(
     state: SessionStatusState,
     *,
@@ -387,13 +414,11 @@ def format_footer_lines(
     """Build the two-line footer: session metadata plus last turn usage or hints."""
     meta = format_footer_line(state, width=width, scrolled=scrolled)
     if state.live_status:
-        usage_line = f" {state.live_status}"
+        usage_line = _truncate_delimited(f" {state.live_status}", width=width)
     elif state.last_turn_summary:
-        usage_line = f" {state.last_turn_summary}"
+        usage_line = _truncate_delimited(f" {state.last_turn_summary}", width=width)
     else:
-        usage_line = f" {_SHORTCUTS_TEXT}"
-    if len(usage_line) > width:
-        usage_line = usage_line[: max(1, width)]
+        usage_line = _truncate_delimited(f" {_SHORTCUTS_TEXT}", width=width)
     return meta, usage_line
 
 
@@ -472,6 +497,9 @@ class TranscriptControl(UIControl):
                 for row in wrap_styled_lines([line], max(1, width)):
                     wrapped.append(row)
                     sources.append(source)
+            if wrapped:
+                wrapped.append([])
+                sources.append(None)
             self._wrapped = wrapped
             self._line_sources = sources
             self._cache_width = width
@@ -1116,7 +1144,7 @@ class FullScreenTUI:
             complete_while_typing=True,
             history=self._history,
             accept_handler=self._on_accept,
-            prompt="❯ ",
+            prompt=" ❯ ",
             wrap_lines=True,
             height=Dimension(min=3, max=15),
             style="class:editor",
@@ -1251,7 +1279,10 @@ class FullScreenTUI:
                 _text_fragment("header.dim", f"  v{__version__}"),
             ]
             if include_title
-            else [_text_fragment("header.dim", f" v{__version__}")]
+            else [
+                _text_fragment("header.banner.bar", " ▎ "),
+                _text_fragment("header.dim", f"v{__version__}"),
+            ]
         )
         cwd = self.settings.sandbox.working_dir.name or str(self.settings.sandbox.working_dir)
         if len(cwd) > 20:
@@ -1348,6 +1379,15 @@ class FullScreenTUI:
     def _editor_top_rule_fragments(self) -> StyleAndTextTuples:
         width = max(10, self._term_width())
         if not self._busy:
+            if not self.transcript_control.follow and self.transcript_control.scroll_offset > 0:
+                label = f" ↑ {self.transcript_control.scroll_offset}L "
+                left_rule = "───"
+                right_width = max(1, width - len(left_rule) - len(label))
+                return [
+                    _text_fragment("editor.rule", left_rule),
+                    _text_fragment("editor.status.dim", label),
+                    _text_fragment("editor.rule", "─" * right_width),
+                ]
             return [_text_fragment("editor.rule", "─" * width)]
         left_rule = "───"
         label = "Working"
@@ -1370,8 +1410,21 @@ class FullScreenTUI:
             width=width,
             scrolled=not self.transcript_control.follow,
         )
+        window = max(1, self.status.settings.agent.context_window)
+        ctx_pct = min(100, round((self.status.last_context_tokens / window) * 100))
+        ctx_token = f"ctx {ctx_pct}%"
+        ctx_style = _context_pct_style(ctx_pct)
+        if ctx_token in meta:
+            before, after = meta.split(ctx_token, 1)
+            meta_fragments: StyleAndTextTuples = [
+                _text_fragment("footer", before),
+                _text_fragment(ctx_style, ctx_token),
+                _text_fragment("footer", after),
+            ]
+        else:
+            meta_fragments = [_text_fragment("footer", meta)]
         return [
-            _text_fragment("footer", meta),
+            *meta_fragments,
             _text_fragment("footer.dim", "\n" + usage),
         ]
 
