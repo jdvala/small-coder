@@ -39,8 +39,8 @@ from small_coder.core.model import build_model, build_model_settings
 from small_coder.core.settings import AppSettings, load_settings
 
 DATASET_MAP: dict[str, tuple[str, str]] = {
-    "lite": ("princeton-nlp/SWE-bench_Lite", "test"),
-    "verified": ("princeton-nlp/SWE-bench_Verified", "test"),
+    "lite": ("SWE-bench/SWE-bench_Lite", "test"),
+    "verified": ("SWE-bench/SWE-bench_Verified", "test"),
 }
 
 

@@ -19,8 +19,8 @@ from small_coder.core.settings import AppSettings
 
 
 def test_dataset_map_and_settings_preparation() -> None:
-    assert DATASET_MAP["lite"] == ("princeton-nlp/SWE-bench_Lite", "test")
-    assert DATASET_MAP["verified"] == ("princeton-nlp/SWE-bench_Verified", "test")
+    assert DATASET_MAP["lite"] == ("SWE-bench/SWE-bench_Lite", "test")
+    assert DATASET_MAP["verified"] == ("SWE-bench/SWE-bench_Verified", "test")
 
     prepared = _prepare_swebench_settings(AppSettings(_env_file=None))
     assert prepared.sandbox.working_dir == Path("/testbed")
