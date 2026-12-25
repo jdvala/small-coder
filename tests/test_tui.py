@@ -205,16 +205,13 @@ def test_fullscreen_tui_slash_commands_and_layout(tmp_path: Path) -> None:
     assert "Working" not in header_text
     assert "▎ ╭─╮   small-coder" in header_text
     assert "▎ │❯│   Coding Harness for Small Models" in header_text
-    banner_lines = header_text.splitlines()[:3]
-    pipe_cols = [line.index("│", 8) for line in banner_lines]
-    assert len(set(pipe_cols)) == 1
+    assert "v0.1.0" in header_text
+    assert len(header_text.splitlines()) == 3
     assert not any(part[0] == "class:header.banner.glow" for part in header_fragments)
-    assert "/help" in header_text
-    assert "/permissions" in header_text
-    assert "Enter send" in header_text
-    assert tui.settings.agent.model in header_text
-    assert "strict" in header_text
-    assert header_text.splitlines()[3].startswith(" ▎ v")
+    assert "/help" not in header_text
+    assert "/permissions" not in header_text
+    assert "Enter send" not in header_text
+    assert tui.settings.agent.model not in header_text
     top_rule_fragments = tui._editor_top_rule_fragments()
     top_rule = "".join(part[1] for part in top_rule_fragments)
     assert "Working" in top_rule
