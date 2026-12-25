@@ -13,3 +13,8 @@ build/
 !.env.example
 .pydantic-ai-harness/
 .DS_Store
+evals/swebench_runs/
+logs/
+jobs/
+screenshots/
+small-coder.muse.toml

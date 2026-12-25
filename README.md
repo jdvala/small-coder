@@ -34,11 +34,27 @@ Run a single-shot task inside an Apple Silicon micro-VM (`container system start
 uv run small-coder --sandbox apple-container "Inspect this repo and write a quick test"
 ```
 
-Run against Docker with read-only permissions:
+Run against Docker (recommended on **Windows** via Docker Desktop + WSL2, and **Linux**) with read-only permissions:
 
 ```bash
+# Build the included polyglot sandbox image (Python / Rust / Go)
+uv run small-coder --build-sandbox --sandbox docker
+
+# Run inside Docker
 uv run small-coder --sandbox docker --mode read-only "Review main.py for bugs"
 ```
+
+Or configure Docker in `small-coder.toml` so it is used automatically on Windows/Linux:
+
+```toml
+[sandbox]
+backend = "docker"
+image = "small-coder-sandbox:latest"
+mount_project = true
+allow_internet_access = true
+```
+
+On Windows, make sure **Docker Desktop** (with WSL2 enabled) is running, or run `small-coder` inside WSL2 with `--sandbox docker` (or `--sandbox boxlite` after `uv sync --extra boxlite`). `apple-container` is macOS Apple Silicon only.
 
 ## Sandbox Sync Behavior (`apple-container` / `smol`)
 
