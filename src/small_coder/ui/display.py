@@ -344,7 +344,7 @@ class StreamDisplay:
     def _render_text_with_markdown(self, text: str) -> None:
         """Render text with markdown formatting using Rich."""
         spans = parse_inline_markdown(text)
-        
+
         for span in spans:
             if span.kind == "text":
                 self.console.file.write(span.text)
@@ -361,7 +361,7 @@ class StreamDisplay:
                     self.console.file.write(span.text)
             elif span.kind == "em":
                 self.console.file.write(f"\x1b[3m{span.text}\x1b[0m")
-        
+
         self.console.file.flush()
 
     def on_rejected(self) -> None:
@@ -440,14 +440,20 @@ class StreamDisplay:
                 exit_code=event.exit_code,
             )
             self._reported_commands.add(call_id)
-        lines = event.line_count if event.line_count is not None else len(content.splitlines())
-        code_label = "?" if event.exit_code is None else str(event.exit_code)
         ok = event.exit_code in (None, 0)
-        mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
-        hint = " (Ctrl+O to expand)" if content else ""
-        self.console.print(
-            f"  {mark} [dim]exit {code_label} · {lines} lines{hint}[/dim]", highlight=False
-        )
+        if ok:
+            mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
+            self.console.print(f"  {mark}", highlight=False)
+            return
+        mark = "[red]✗[/red]" if self.console.is_terminal else "[red]error[/red]"
+        code_label = "?" if event.exit_code is None else str(event.exit_code)
+        self.console.print(f"  {mark} [red]exit {code_label}[/red]", highlight=False)
+        self._print_error_tail(content)
+
+    def _print_error_tail(self, text: str, max_lines: int = 4) -> None:
+        tail = [line for line in text.rstrip("\n").splitlines() if line.strip()][-max_lines:]
+        for line in tail:
+            self.console.print(f"    [dim]│[/dim] {escape(line)}", highlight=False)
 
     def on_tool_result(self, part: ToolReturnPart) -> None:
         self._stop_thinking(announce=True)
@@ -476,33 +482,22 @@ class StreamDisplay:
     def _print_tool_result_line(
         self, part: ToolReturnPart, *, text: str, exit_code: int | None
     ) -> None:
-        lines = len(text.splitlines()) if text else 0
         if part.outcome != "success":
             mark = "[red]✗[/red]" if self.console.is_terminal else f"[red]{part.outcome}[/red]"
-            hint = " (Ctrl+O to expand)" if lines > 1 else ""
             self.console.print(
-                f"  {mark} [dim]{part.tool_name} ({part.outcome}){hint}[/dim]", highlight=False
+                f"  {mark} [red]{part.tool_name} ({part.outcome})[/red]", highlight=False
             )
+            self._print_error_tail(text)
             return
 
-        if exit_code is not None:
-            mark = "[green]✓[/green]" if exit_code == 0 else "[red]✗[/red]"
-            hint = " (Ctrl+O to expand)" if text else ""
-            self.console.print(
-                f"  {mark} [dim]exit {exit_code} · {lines} lines{hint}[/dim]", highlight=False
-            )
-            return
-
-        if part.tool_name == "read_file" and lines > 0:
-            mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
-            self.console.print(
-                f"  {mark} [dim]read_file · {lines} lines (Ctrl+O to expand)[/dim]",
-                highlight=False,
-            )
+        if exit_code is not None and exit_code != 0:
+            mark = "[red]✗[/red]" if self.console.is_terminal else "[red]error[/red]"
+            self.console.print(f"  {mark} [red]exit {exit_code}[/red]", highlight=False)
+            self._print_error_tail(text)
             return
 
         mark = "[green]✓[/green]" if self.console.is_terminal else "[green]ok[/green]"
-        self.console.print(f"  {mark} [dim]{part.tool_name}[/dim]", highlight=False)
+        self.console.print(f"  {mark}", highlight=False)
 
     def finish(self) -> None:
         self._stop_thinking(announce=True)

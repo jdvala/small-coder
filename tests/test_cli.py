@@ -366,7 +366,9 @@ def test_stream_display_captures_diffs_commands_and_tool_outputs() -> None:
     out = buf.getvalue()
     assert "+new" in out
     assert "+print(1)" in out
-    assert "exit 0 · 2 lines (Ctrl+O to expand)" in out
+    assert "  ✓" in out
+    assert "exit 0" not in out
+    assert "Ctrl+O to expand" not in out
     assert len(transcript.diffs) == 2
     latest = transcript.latest_output()
     assert latest is not None
@@ -378,6 +380,23 @@ def test_stream_display_captures_diffs_commands_and_tool_outputs() -> None:
     render_diffs_summary(transcript.diffs, expand_console)
     expanded = expand_buf.getvalue()
     assert "b.py" in expanded
+
+    display.on_tool_call(ToolCallPart("shell", {"command": "false"}, tool_call_id="s2"))
+    display.on_command_output(CommandOutputEvent(tool_call_id="s2", text="err 1\nerr 2\n"))
+    display.on_command_finished(
+        CommandFinishedEvent(
+            tool_call_id="s2",
+            pid=124,
+            output_path="/tmp/out2",
+            status_path="/tmp/status2",
+            exit_code=1,
+            truncated=False,
+            line_count=2,
+        )
+    )
+    err_out = buf.getvalue()
+    assert "exit 1" in err_out
+    assert "err 2" in err_out
     assert "bar.py" in expanded
 
 

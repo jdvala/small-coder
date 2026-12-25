@@ -50,8 +50,7 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript = TranscriptState()
     transcript.add_tool_call("run_command", "pytest -q", call_id="c1")
     running = _plain(transcript.render_lines())
-    assert "● Ran Command" in running
-    assert "└─ pytest -q · running" in running
+    assert running == "  ● Running pytest -q"
 
     transcript.add_tool_result(
         "run_command pytest -q",
@@ -65,10 +64,8 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
     transcript.add_diff("app.py", diff)
 
     collapsed = _plain(transcript.render_lines())
-    assert "running" not in collapsed
-    assert collapsed == (
-        "  ● Ran Command\n  └─ pytest -q · exit 0 · 1 lines (click to expand)\n  ✎ app.py +1 −1"
-    )
+    assert "Running" not in collapsed
+    assert collapsed == "  ● Ran pytest -q\n  ✎ app.py +1 −1"
     assert "+new" not in collapsed
 
     assert transcript.toggle_tool_outputs() is True
@@ -80,6 +77,26 @@ def test_tool_outputs_and_diffs_toggle_in_place() -> None:
 
     assert transcript.toggle_tool_outputs() is False
     assert "+new" not in _plain(transcript.render_lines())
+
+
+def test_failed_command_auto_surfaces_error_tail() -> None:
+    transcript = TranscriptState()
+    transcript.add_tool_call("run_command", "pytest -q", call_id="c1")
+    transcript.add_tool_result(
+        "run_command pytest -q",
+        "line 1\nline 2\nline 3\nline 4\nAssertionError: boom\n",
+        tool_name="run_command",
+        exit_code=1,
+        line_count=5,
+        ok=False,
+        call_id="c1",
+    )
+
+    collapsed = _plain(transcript.render_lines())
+    assert "  ● Ran pytest -q · exit 1" in collapsed
+    assert "line 1" not in collapsed
+    assert "    │ line 2" in collapsed
+    assert "    │ AssertionError: boom" in collapsed
 
 
 def test_notices_errors_meta_and_clear() -> None:

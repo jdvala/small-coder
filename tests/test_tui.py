@@ -490,7 +490,7 @@ def test_transcript_click_toggles_clicked_entry() -> None:
     line_texts = [
         "".join(part[1] for part in content.get_line(i)) for i in range(content.line_count)
     ]
-    tool_row = next(i for i, line in enumerate(line_texts) if "● Ran read_file" in line)
+    tool_row = next(i for i, line in enumerate(line_texts) if "● Read demo.txt" in line)
     click(tool_row)
     content = control.create_content(width=60, height=10)
     rendered = "\n".join(

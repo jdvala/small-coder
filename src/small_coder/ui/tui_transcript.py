@@ -100,17 +100,19 @@ def _inline_fragments(
     """Render inline markdown spans while preserving unmatched literal text."""
     if depth > 3:
         return [_frag(base, text)]
-    
+
     fragments: StyledLine = []
     spans = parse_inline_markdown(text, depth=depth)
-    
+
     for span in spans:
         if span.kind == "text":
             fragments.append(_frag(base, span.text))
         elif span.kind == "code":
             fragments.append(_frag("transcript.code", span.text))
         elif span.kind == "bold":
-            fragments.extend(_inline_fragments(span.text, base="transcript.strong", depth=depth + 1))
+            fragments.extend(
+                _inline_fragments(span.text, base="transcript.strong", depth=depth + 1)
+            )
         elif span.kind == "strike":
             fragments.extend(
                 _inline_fragments(
@@ -124,8 +126,10 @@ def _inline_fragments(
             if span.link_url:
                 fragments.append(_frag("transcript.assistant.dim", f" ({span.link_url})"))
         elif span.kind == "em":
-            fragments.extend(_inline_fragments(span.text, base="transcript.emphasis", depth=depth + 1))
-    
+            fragments.extend(
+                _inline_fragments(span.text, base="transcript.emphasis", depth=depth + 1)
+            )
+
     return fragments
 
 
@@ -297,72 +301,78 @@ def _render_thinking(
     return lines
 
 
-def _tool_display_name(name: str) -> str:
-    return "Command" if name == "run_command" else name
+_ERROR_TAIL_LINES = 4
+
+_TOOL_VERBS: dict[str, tuple[str, str]] = {
+    "run_command": ("Running", "Ran"),
+    "shell": ("Running", "Ran"),
+    "read_file": ("Reading", "Read"),
+    "edit_file": ("Editing", "Edited"),
+    "write_file": ("Writing", "Wrote"),
+}
+
+
+def _tool_verb(name: str, *, running: bool = False) -> str:
+    pair = _TOOL_VERBS.get(name)
+    if pair is not None:
+        return pair[0] if running else pair[1]
+    return f"Running {name}" if running else name
 
 
 def _render_tool_call(entry: TranscriptEntry) -> list[StyledLine]:
-    name = _tool_display_name(entry.tool_name or "tool")
-    detail = entry.text or name
+    name = entry.tool_name or "tool"
+    verb = _tool_verb(name, running=True)
+    detail = entry.text if entry.text and entry.text != name else ""
+    label = f"{verb} {detail}" if detail else verb
     return [
         [
             _frag("transcript.dim", "  "),
             _frag("transcript.ok.blink", "● "),
-            _frag("transcript.tool", f"Ran {name}"),
-        ],
-        [
-            _frag("transcript.tool.rail", "  └─ "),
-            _frag("transcript.tool.rail", f"{detail} · running"),
-        ],
+            _frag("transcript.tool", label),
+        ]
     ]
-
-
-def _tool_result_summary(entry: TranscriptEntry) -> str:
-    lines = entry.line_count if entry.line_count else len(entry.body.splitlines())
-    if entry.exit_code is not None:
-        return f"exit {entry.exit_code} · {lines} lines"
-    if lines:
-        return f"{lines} lines"
-    return ""
 
 
 def _tool_result_detail(entry: TranscriptEntry) -> str:
     title = entry.title or entry.tool_name
     if entry.tool_name and title.startswith(f"{entry.tool_name} "):
         return title[len(entry.tool_name) + 1 :]
-    if entry.text:
+    if entry.text and entry.text != entry.tool_name:
         return entry.text
-    return title
+    if title and title != entry.tool_name:
+        return title
+    return ""
 
 
 def _render_tool_result(entry: TranscriptEntry, *, expanded: bool) -> list[StyledLine]:
-    mark = "●"
-    mark_style = "transcript.ok" if entry.ok else "transcript.error"
-    name = _tool_display_name(entry.tool_name or entry.title or "tool")
-    name_style = "transcript.tool" if entry.ok else "transcript.error"
+    failed = not entry.ok or entry.exit_code not in (None, 0)
+    mark_style = "transcript.error" if failed else "transcript.ok"
+    name_style = "transcript.error" if failed else "transcript.tool"
+    verb = _tool_verb(entry.tool_name or entry.title or "tool")
     detail = _tool_result_detail(entry)
-    summary = _tool_result_summary(entry)
-    hint = " (click to expand)" if entry.body and not expanded else ""
-    parts = [part for part in (detail, summary) if part]
-    second_line = " · ".join(parts) + hint
-    if not second_line:
-        second_line = "done" if entry.ok else "failed"
+    label = f"{verb} {detail}" if detail else verb
 
-    lines: list[StyledLine] = [
-        [
-            _frag("transcript.dim", "  "),
-            _frag(mark_style, mark),
-            _frag("transcript.dim", " "),
-            _frag(name_style, f"Ran {name}"),
-        ],
-        [
-            _frag("transcript.tool.rail", "  └─ "),
-            _frag("transcript.tool.rail", second_line),
-        ],
+    header: StyledLine = [
+        _frag("transcript.dim", "  "),
+        _frag(mark_style, "● "),
+        _frag(name_style, label),
     ]
-    if not expanded or not entry.body:
+    if failed:
+        suffix = f" · exit {entry.exit_code}" if entry.exit_code not in (None, 0) else " · failed"
+        header.append(_frag("transcript.error", suffix))
+
+    lines: list[StyledLine] = [header]
+    if not entry.body:
         return lines
-    for body_line in _body_lines(entry.body.rstrip("\n"), _MAX_EXPANDED_LINES):
+    if expanded:
+        body_lines = _body_lines(entry.body.rstrip("\n"), _MAX_EXPANDED_LINES)
+    elif failed:
+        raw_lines = [line for line in entry.body.rstrip("\n").splitlines() if line.strip()]
+        body_lines = raw_lines[-_ERROR_TAIL_LINES:]
+    else:
+        return lines
+
+    for body_line in body_lines:
         lines.append(
             [_frag("transcript.tool.rail", "    │ "), _frag("transcript.tool.body", body_line)]
         )
