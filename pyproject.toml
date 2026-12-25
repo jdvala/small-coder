@@ -3,6 +3,19 @@ name = "small-coder"
 version = "0.1.0"
 description = "Minimal 4-tool coding harness tuned for 20B-30B models on pydantic-ai and pydantic-ai-harness."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jay", email = "24193355+jdvala@users.noreply.github.com" }]
+keywords = ["ai-agent", "coding-agent", "llm", "ollama", "mlx", "pydantic-ai", "cli", "tui"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Code Generators",
+]
 requires-python = ">=3.12"
 dependencies = [
     "pydantic-ai-slim[openai]>=2.83.0",
@@ -21,6 +34,12 @@ smol = ["pydantic-ai-harness[smol]>=0.83.0"]
 skills = ["pydantic-ai-harness[skills]>=0.83.0"]
 mcp = ["pydantic-ai-slim[mcp]>=2.83.0"]
 logfire = ["pydantic-ai-slim[logfire]>=2.83.0"]
+
+[project.urls]
+Homepage = "https://jdvala.github.io/small-coder/"
+Repository = "https://github.com/jdvala/small-coder"
+Documentation = "https://jdvala.github.io/small-coder/"
+Issues = "https://github.com/jdvala/small-coder/issues"
 
 [project.scripts]
 small-coder = "small_coder.cli:main"

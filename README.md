@@ -1,4 +1,4 @@
-# <img src="assets/logo.svg" alt="small-coder logo" width="28" height="28" align="absmiddle" /> small-coder
+# <img src="https://raw.githubusercontent.com/jdvala/small-coder/main/assets/logo.svg" alt="small-coder logo" width="28" height="28" align="absmiddle" /> small-coder
 
 A minimal, extensible 4-tool coding harness built with **`pydantic-ai`**, **`pydantic-ai-harness`**, **`pydantic-settings`**, and **`pydantic-ai-apple-container`**, tuned specifically for **20B–30B parameter models** (such as `qwen4`).
 
