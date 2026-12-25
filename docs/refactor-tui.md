@@ -35,20 +35,20 @@ Rules for every task below:
 
 ### Task 1.1: Create `ui/tui_control.py`
 
-- [ ] Move class `TranscriptControl` (currently L197–430) into `tui_control.py`.
-- [ ] Move its private helpers with it: `_line_text`, `_visible_to_char_index`,
+- [x] Move class `TranscriptControl` (currently L197–430) into `tui_control.py`.
+- [x] Move its private helpers with it: `_line_text`, `_visible_to_char_index`,
       `_pad_block_line`, `_highlight_line` (L627–657 and related helpers).
-- [ ] Move `_text_fragment` into a new shared module `ui/tui_fragments.py`
+- [x] Move `_text_fragment` into a new shared module `ui/tui_fragments.py`
       (needed by both the control and the chrome builders in Phase 2);
       import it into `tui_control.py` and `tui.py`.
-- [ ] Add public read-only properties on `TranscriptControl` for the
+- [x] Add public read-only properties on `TranscriptControl` for the
       underscore attributes the orchestrator currently reaches into:
       `wrapped_lines`, `visible_start`, `last_height`, `follow`,
       `scroll_offset` (used at L1026–1032 and L1237–1239).
-- [ ] In `tui.py`, replace direct `transcript_control._last_height` /
+- [x] In `tui.py`, replace direct `transcript_control._last_height` /
       `._wrapped` / `._visible_start` accesses with the new properties.
-- [ ] Re-export `TranscriptControl` from `tui.py` for compatibility.
-- [ ] Run checks; confirm `tests/test_tui.py` passes.
+- [x] Re-export `TranscriptControl` from `tui.py` for compatibility.
+- [x] Run checks; confirm `tests/test_tui.py` passes.
 
 ### Task 1.2: Create `ui/tui_stream.py`
 
