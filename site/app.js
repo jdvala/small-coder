@@ -1,6 +1,7 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { RoundedBoxGeometry } from "https://esm.sh/three@0.170.0/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "https://esm.sh/three@0.170.0/examples/jsm/environments/RoomEnvironment.js";
+import { animate, inView, scroll, spring, stagger } from "https://esm.sh/motion@12.0.0";
 
 function makeTerminalTexture(activeToolIndex) {
   const canvas = document.createElement("canvas");
@@ -361,6 +362,13 @@ function initHarness3D() {
   }
   toolButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!reducedMotion) {
+        animate(
+          btn,
+          { scale: [1, 0.97, 1] },
+          { type: spring, stiffness: 480, damping: 24 }
+        );
+      }
       selectTool(Number(btn.getAttribute("data-tool-index") || 0));
     });
   });
@@ -493,7 +501,57 @@ function initBuilder() {
   }
 }
 
+function initMotionChoreography() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const heroItems = document.querySelectorAll(
+    ".hero-kicker, .hero h1, .hero-copy, .cmd-strip, .hero-buttons, .stage-wrap"
+  );
+  if (heroItems.length) {
+    animate(
+      heroItems,
+      { opacity: [0, 1], y: [18, 0] },
+      { duration: 0.55, delay: stagger(0.07), ease: [0.22, 1, 0.36, 1] }
+    );
+  }
+
+  const pageHeroItems = document.querySelectorAll(".page-hero > *");
+  if (pageHeroItems.length) {
+    animate(
+      pageHeroItems,
+      { opacity: [0, 1], y: [14, 0] },
+      { duration: 0.45, delay: stagger(0.06), ease: [0.22, 1, 0.36, 1] }
+    );
+  }
+
+  const stage = document.querySelector(".stage-wrap");
+  if (stage) {
+    scroll(animate(stage, { y: [0, -24] }), {
+      target: document.querySelector(".hero") || undefined,
+      offset: ["start start", "end start"],
+    });
+  }
+
+  inView(
+    ".switch-grid, .doc-grid, .spec-section",
+    (info) => {
+      const target = info.target || info;
+      const children = target.querySelectorAll(
+        ".tool-key, .doc-card, .spec-aside, tbody tr, details"
+      );
+      const els = children.length ? children : [target];
+      animate(
+        els,
+        { opacity: [0, 1], y: [14, 0] },
+        { duration: 0.45, delay: stagger(0.045), ease: [0.22, 1, 0.36, 1] }
+      );
+    },
+    { amount: 0.12 }
+  );
+}
+
 initHarness3D();
+initMotionChoreography();
 initScrollFallback();
 wireDialog("shortcuts-dialog", "open-shortcuts", "close-shortcuts");
 wireDialog("builder-dialog", "open-builder", "close-builder");
