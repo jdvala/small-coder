@@ -57,8 +57,12 @@ async def test_docker_container_backend_executes_and_resolves_paths(
         return FakeProc()
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+    from pydantic_ai.workspaces import SupportsCommands, SupportsFilesystem
+
     backend = DockerContainerBackend("cid-1", working_dir="/testbed")
-    res = await backend.execute("pytest -q")
+    assert isinstance(backend, SupportsCommands)
+    assert isinstance(backend, SupportsFilesystem)
+    res = await backend.run("pytest -q")
     assert res.exit_code == 0
     assert res.stdout == "ok\n"
     assert calls[0][:4] == ("docker", "exec", "cid-1", "bash")

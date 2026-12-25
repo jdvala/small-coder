@@ -9,7 +9,7 @@ import json
 import shlex
 import subprocess
 import time
-from collections.abc import AsyncIterable, Sequence
+from collections.abc import AsyncIterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +26,7 @@ from pydantic_ai.workspaces import (
     CommandResult,
     FileEntry,
     WorkspaceBackend,
+    WorkspaceCommand,
     WorkspaceRef,
 )
 
@@ -110,6 +111,23 @@ class DockerContainerBackend(WorkspaceBackend):
             stderr=stderr.decode("utf-8", errors="replace"),
         )
 
+    async def run(
+        self,
+        command: WorkspaceCommand,
+        *,
+        shell: bool = False,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> CommandResult:
+        env_prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()) + " " if env else ""
+        if isinstance(command, str):
+            cmd_str = command
+        elif shell:
+            cmd_str = " ".join(command)
+        else:
+            cmd_str = " ".join(shlex.quote(part) for part in command)
+        return await self.execute(f"{env_prefix}{cmd_str}", timeout=timeout)
+
     def _resolve(self, path: str) -> str:
         candidate = Path(path)
         if candidate.is_absolute():
@@ -134,6 +152,27 @@ class DockerContainerBackend(WorkspaceBackend):
     async def delete(self, path: str) -> None:
         target = self._resolve(path)
         await self._run(["rm", "-rf", target])
+
+    async def remove(self, path: str) -> None:
+        await self.delete(path)
+
+    async def make_dir(self, path: str) -> None:
+        target = self._resolve(path)
+        await self._run(["mkdir", "-p", target])
+
+    async def stat(self, path: str) -> FileEntry:
+        target = self._resolve(path)
+        code, stdout, stderr = await self._run(["stat", "-c", "%F:%s", target])
+        if code != 0:
+            raise FileNotFoundError(stderr.decode("utf-8", errors="replace") or target)
+        kind_raw, size_raw = stdout.decode().strip().split(":", 1)
+        is_dir = "directory" in kind_raw
+        return FileEntry(
+            name=Path(target).name,
+            path=target,
+            is_dir=is_dir,
+            size=None if is_dir else int(size_raw),
+        )
 
     async def exists(self, path: str) -> bool:
         target = self._resolve(path)
