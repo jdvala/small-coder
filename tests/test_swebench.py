@@ -1,0 +1,61 @@
+"""Tests for the SWE-bench Lite & Verified evaluation runner."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from pydantic_ai.capabilities import AbstractCapability
+
+from evals.swebench import (
+    DATASET_MAP,
+    DockerContainerBackend,
+    DockerContainerCapability,
+    _prepare_swebench_settings,
+    _strip_workspace_capability,
+)
+from small_coder.core.settings import AppSettings
+
+
+def test_dataset_map_and_settings_preparation() -> None:
+    assert DATASET_MAP["lite"] == ("princeton-nlp/SWE-bench_Lite", "test")
+    assert DATASET_MAP["verified"] == ("princeton-nlp/SWE-bench_Verified", "test")
+
+    prepared = _prepare_swebench_settings(AppSettings(_env_file=None))
+    assert prepared.sandbox.working_dir == Path("/testbed")
+    assert prepared.sandbox.mount_project is False
+    assert prepared.permissions.no_permission is True
+
+
+def test_strip_workspace_capability_removes_existing_workspace() -> None:
+    cap = DockerContainerCapability(container_id="abc123")
+    other = cast(AbstractCapability[Any], object())
+    filtered = _strip_workspace_capability([cap, other])
+    assert filtered == [other]
+
+
+@pytest.mark.anyio
+async def test_docker_container_backend_executes_and_resolves_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+            _ = input
+            return b"ok\n", b""
+
+    async def fake_exec(*args: Any, **_kwargs: Any) -> FakeProc:
+        calls.append(args)
+        return FakeProc()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+    backend = DockerContainerBackend("cid-1", working_dir="/testbed")
+    res = await backend.execute("pytest -q")
+    assert res.exit_code == 0
+    assert res.stdout == "ok\n"
+    assert calls[0][:4] == ("docker", "exec", "cid-1", "bash")
+    assert backend._resolve("src/app.py") == "/testbed/src/app.py"
